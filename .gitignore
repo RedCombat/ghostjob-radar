@@ -3,8 +3,9 @@
 .env.*
 !.env.example
 
-# Raw snapshots & local DuckDB database
+# Raw snapshots, logs & local DuckDB database
 data/raw/
+data/logs/
 data/*.duckdb
 data/*.duckdb.wal
 data/*.tmp

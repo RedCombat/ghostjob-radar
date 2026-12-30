@@ -56,6 +56,8 @@ def build_dashboard_payload(
         loc_bucket = job_filter.match_location_bucket(
             job.get("location", ""), bool(job.get("is_remote", False))
         )
+        exp_level = job.get("experience_level") or "Mid"
+        is_priority = loc_bucket in {"San Antonio, TX", "Remote"}
         jobs_out.append(
             {
                 "job_uid": job["job_uid"],
@@ -63,8 +65,10 @@ def build_dashboard_payload(
                 "company": job["company"],
                 "title": job["title"],
                 "role_family": role,
+                "experience_level": exp_level,
                 "location": job["location"],
                 "location_bucket": loc_bucket,
+                "is_priority_location": is_priority,
                 "is_remote": bool(job.get("is_remote", False)),
                 "url": job["url"],
                 "salary_min": job.get("salary_min"),
@@ -90,6 +94,26 @@ def build_dashboard_payload(
     avg_score = round(sum(j["ghost_score"] for j in jobs_out) / total, 1) if total else 0.0
     fresh_pct = round((fresh_low_risk / total) * 100, 1) if total else 0.0
     median_salary = round(statistics.median(salaries)) if salaries else None
+
+    exp_counts: dict[str, int] = {"Entry / New Grad": 0, "Mid": 0, "Senior": 0}
+    loc_counts: dict[str, int] = {"San Antonio, TX": 0, "Texas": 0, "Remote": 0, "Other": 0}
+    for j in jobs_out:
+        exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
+        loc_counts[j["location_bucket"]] = loc_counts.get(j["location_bucket"], 0) + 1
+
+    # Rank Top 10 freshest, lowest-risk picks prioritizing San Antonio > Remote > Texas,
+    # and slightly favoring Entry/Mid roles for CS/data job hunters.
+    loc_rank = {"San Antonio, TX": 0, "Remote": 1, "Texas": 2, "Other": 3}
+    exp_rank = {"Entry / New Grad": 0, "Mid": 1, "Senior": 2}
+    top_picks = sorted(
+        jobs_out,
+        key=lambda j: (
+            j["ghost_score"],
+            j["days_open"],
+            loc_rank.get(j["location_bucket"], 3),
+            exp_rank.get(j["experience_level"], 2),
+        ),
+    )[:10]
 
     skills_matrix = aggregate_skills_by_role(
         jobs_out,
@@ -117,7 +141,10 @@ def build_dashboard_payload(
             "roles": role_counts,
             "risk_tiers": tier_counts,
             "sources": source_counts,
+            "experience_levels": exp_counts,
+            "locations": loc_counts,
         },
+        "top_picks": top_picks,
         "skills": skills_matrix,
         "jobs": jobs_out,
         "recent_runs": runs,

@@ -1,4 +1,4 @@
-"""CLI entrypoint for ghostjob-radar: `python -m pipeline.run --demo | --live`."""
+"""CLI entrypoint for ghostjob-radar: `python -m pipeline.run` (live by default, `--demo` opt-in)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 
 from pipeline.connectors import build_connectors
 from pipeline.export import build_dashboard_payload, export_dashboard_data
-from pipeline.filters import JobFilter
+from pipeline.filters import JobFilter, classify_experience_level
 from pipeline.models import DataQualityReport, RawJobRecord
 from pipeline.quality import format_quality_summary, validate_raw_records
 from pipeline.seed import build_demo_records
@@ -33,8 +33,72 @@ def load_config(config_path: str | Path) -> dict[str, Any]:
         return yaml.safe_load(fh) or {}
 
 
+def _print_run_digest(
+    report: DataQualityReport,
+    source_stats: list[dict[str, Any]],
+    payload: dict[str, Any],
+) -> None:
+    """Print a crisp terminal digest: per-source counts, new vs seen, and top 5 freshest low-risk jobs."""
+    print()
+    print("=" * 72)
+    print(f"  GHOSTJOB-RADAR  |  Mode: {report.mode.upper()}  |  Run: {report.run_id}")
+    print("=" * 72)
+
+    if source_stats:
+        print("\n  Source Breakdown:")
+        print(f"  {'Source':<14} {'Fetched':>8} {'Matched':>8} {'Invalid':>8} {'Notes'}")
+        print(f"  {'-' * 14} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 24}")
+        for st in source_stats:
+            print(
+                f"  {st['source']:<14} {st['fetched']:>8} {st['matched']:>8} "
+                f"{st['invalid']:>8} {st['note']}"
+            )
+
+    if report.sources_skipped:
+        print("\n  Skipped Sources:")
+        for skipped in report.sources_skipped:
+            print(f"    - {skipped}")
+
+    kpis = payload.get("kpis", {})
+    locs = payload.get("breakdowns", {}).get("locations", {})
+    print(
+        f"\n  Active DB Totals: {kpis.get('total_active', 0)} roles | "
+        f"New: {report.new_jobs} | Seen/Updated: {report.updated_jobs} | "
+        f"Reposts Flagged: {report.reposts_detected}"
+    )
+    print(
+        f"  Location Split:   San Antonio: {locs.get('San Antonio, TX', 0)} | "
+        f"Texas: {locs.get('Texas', 0)} | Remote: {locs.get('Remote', 0)}"
+    )
+    print(
+        f"  Fresh (<14d Low): {kpis.get('fresh_low_risk_pct', 0)}% "
+        f"({kpis.get('fresh_low_risk_count', 0)} roles) | "
+        f"Avg Score: {kpis.get('avg_ghost_score', 0)}"
+    )
+
+    top_5 = payload.get("top_picks", [])[:5]
+    if top_5:
+        print("\n  Top 5 Freshest Low-Risk Postings:")
+        for idx, job in enumerate(top_5, start=1):
+            sal = ""
+            if job.get("annual_salary_mid"):
+                sal = f" | ~${round(job['annual_salary_mid']):,}"
+            print(
+                f"  {idx}. [{job['role_family']} · {job['experience_level']}] "
+                f"{job['title']} — {job['company']} ({job['location_bucket']}{sal})"
+            )
+            print(
+                f"     Score: {job['ghost_score']}/100 ({job['risk_tier']}) | "
+                f"Age: {job['days_open']}d | Source: {job['source']}"
+            )
+            print(f"     {job['url']}")
+
+    print("=" * 72)
+    print()
+
+
 def run_pipeline(
-    mode: str = "demo",
+    mode: str = "live",
     config_path: str | Path | None = None,
     sources_override: list[str] | None = None,
     db_path_override: str | Path | None = None,
@@ -42,7 +106,9 @@ def run_pipeline(
     mark_absent_inactive: bool = False,
 ) -> DataQualityReport:
     """Execute end-to-end ingestion -> validation -> DuckDB upsert -> scoring -> dashboard export."""
-    load_dotenv(REPO_ROOT / ".env")
+    # Always load .env silently without logging secret values.
+    load_dotenv(REPO_ROOT / ".env", override=False)
+
     cfg = load_config(config_path or REPO_ROOT / "config" / "sources.yaml")
     if not apply_location_filter:
         cfg.setdefault("locations", {})["enabled"] = False
@@ -50,7 +116,11 @@ def run_pipeline(
     job_filter = JobFilter(cfg)
     storage_cfg = cfg.get("storage", {})
     raw_dir = REPO_ROOT / storage_cfg.get("raw_dir", "data/raw")
-    db_path = Path(db_path_override) if db_path_override else REPO_ROOT / storage_cfg.get("duckdb_path", "data/ghostjob.duckdb")
+    db_path = (
+        Path(db_path_override)
+        if db_path_override
+        else REPO_ROOT / storage_cfg.get("duckdb_path", "data/ghostjob.duckdb")
+    )
     dashboard_json = REPO_ROOT / storage_cfg.get("dashboard_json", "dashboard/data.json")
     dashboard_js = REPO_ROOT / storage_cfg.get("dashboard_js", "dashboard/data.js")
 
@@ -59,6 +129,7 @@ def run_pipeline(
     report = DataQualityReport(run_id=run_id, started_at=started_at, mode=mode)  # type: ignore[arg-type]
 
     accepted_records: list[tuple[RawJobRecord, str]] = []
+    source_stats: list[dict[str, Any]] = []
 
     if mode == "demo":
         report.sources_run.append("demo_seed")
@@ -69,12 +140,24 @@ def run_pipeline(
         valid_records, invalid_dropped = validate_raw_records(raw_items, "demo_seed")
         report.invalid_rows_dropped += invalid_dropped
 
+        matched_here = 0
         for rec in valid_records:
             role_family = job_filter.classify_role(rec.title)
             if role_family is None or not job_filter.matches_location(rec.location, rec.is_remote):
                 report.rows_filtered_out += 1
                 continue
             accepted_records.append((rec, role_family))
+            matched_here += 1
+
+        source_stats.append(
+            {
+                "source": "demo_seed",
+                "fetched": len(raw_items),
+                "matched": matched_here,
+                "invalid": invalid_dropped,
+                "note": "bundled demo dataset",
+            }
+        )
     else:
         connectors = build_connectors(cfg.get("sources", {}), only=sources_override)
         for conn in connectors:
@@ -87,8 +170,8 @@ def run_pipeline(
             try:
                 raw_payload = conn.fetch()
             except Exception as exc:
-                logger.warning("Source %s failed: %s", conn.name, exc)
-                report.sources_skipped.append(f"{conn.name} (fetch error: {exc})")
+                logger.warning("Source %s failed: %s", conn.name, type(exc).__name__)
+                report.sources_skipped.append(f"{conn.name} (fetch error: {type(exc).__name__})")
                 continue
 
             report.sources_run.append(conn.name)
@@ -96,22 +179,44 @@ def run_pipeline(
             save_raw_snapshot(raw_dir, conn.name, raw_payload, run_date=started_at)
 
             normalized_items: list[dict[str, Any]] = []
+            norm_invalid = 0
             for item in raw_payload:
                 norm = conn.normalize_item(item)
                 if norm is not None:
                     normalized_items.append(norm)
                 else:
-                    report.invalid_rows_dropped += 1
+                    norm_invalid += 1
 
-            valid_records, invalid_dropped = validate_raw_records(normalized_items, conn.name)
-            report.invalid_rows_dropped += invalid_dropped
+            valid_records, val_invalid = validate_raw_records(normalized_items, conn.name)
+            total_invalid = norm_invalid + val_invalid
+            report.invalid_rows_dropped += total_invalid
 
+            matched_here = 0
             for rec in valid_records:
                 role_family = job_filter.classify_role(rec.title)
                 if role_family is None or not job_filter.matches_location(rec.location, rec.is_remote):
                     report.rows_filtered_out += 1
                     continue
                 accepted_records.append((rec, role_family))
+                matched_here += 1
+
+            note = ""
+            board_stats = getattr(conn, "board_stats", None)
+            skipped_boards = getattr(conn, "skipped_boards", None)
+            if isinstance(board_stats, dict):
+                note = f"{len(board_stats)} boards ok"
+                if skipped_boards:
+                    note += f", {len(skipped_boards)} skipped"
+
+            source_stats.append(
+                {
+                    "source": conn.name,
+                    "fetched": len(raw_payload),
+                    "matched": matched_here,
+                    "invalid": total_invalid,
+                    "note": note,
+                }
+            )
 
     with JobStore(db_path) as store:
         if accepted_records:
@@ -131,6 +236,7 @@ def run_pipeline(
         all_jobs = store.fetch_all_jobs(active_only=True)
         for job in all_jobs:
             job["skills"] = extract_skills(f"{job['title']}\n{job['description']}")
+            job["experience_level"] = classify_experience_level(job["title"], job["description"])
         score_jobs(all_jobs, cfg.get("scoring", {}))
         store.update_enrichments(all_jobs)
 
@@ -141,6 +247,7 @@ def run_pipeline(
         export_dashboard_data(payload, dashboard_json, dashboard_js)
 
     logger.info("\n%s", format_quality_summary(report))
+    _print_run_digest(report, source_stats, payload)
     logger.info("Exported dashboard data to %s", dashboard_json)
     return report
 
@@ -148,24 +255,24 @@ def run_pipeline(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="ghostjob-radar",
-        description="Track DA/DE/DS job postings, score ghost/repost risk, and extract skill demand.",
+        description="Track live DA/DE/DS/AE job postings, score ghost/repost risk, and extract skill demand.",
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
-        "--demo",
-        action="store_true",
-        help="Run using the realistic bundled seed dataset (default when no mode is specified).",
-    )
-    mode_group.add_argument(
         "--live",
         action="store_true",
-        help="Fetch postings from live public API/ATS endpoints defined in config/sources.yaml.",
+        help="Fetch postings from live public API/ATS endpoints defined in config/sources.yaml (default).",
+    )
+    mode_group.add_argument(
+        "--demo",
+        action="store_true",
+        help="Run using the opt-in bundled seed dataset (offline demo mode).",
     )
     parser.add_argument(
         "--sources",
         type=str,
         default=None,
-        help="Comma-separated list of live sources to run (e.g., remotive,greenhouse).",
+        help="Comma-separated list of live sources to run (e.g., remotive,greenhouse,ashby,usajobs).",
     )
     parser.add_argument(
         "--config",
@@ -203,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
-    mode = "live" if args.live else "demo"
+    mode = "demo" if args.demo else "live"
     sources = [s.strip() for s in args.sources.split(",") if s.strip()] if args.sources else None
     run_pipeline(
         mode=mode,

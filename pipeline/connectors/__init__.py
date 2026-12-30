@@ -7,6 +7,7 @@ from typing import Any
 import requests
 
 from pipeline.connectors.arbeitnow import ArbeitnowConnector
+from pipeline.connectors.ashby import AshbyConnector
 from pipeline.connectors.base import BaseConnector
 from pipeline.connectors.greenhouse import GreenhouseConnector
 from pipeline.connectors.lever import LeverConnector
@@ -19,6 +20,7 @@ CONNECTOR_CLASSES: dict[str, type[BaseConnector]] = {
     "usajobs": USAJobsConnector,
     "greenhouse": GreenhouseConnector,
     "lever": LeverConnector,
+    "ashby": AshbyConnector,
 }
 
 
@@ -46,5 +48,6 @@ __all__ = [
     "USAJobsConnector",
     "GreenhouseConnector",
     "LeverConnector",
+    "AshbyConnector",
     "build_connectors",
 ]

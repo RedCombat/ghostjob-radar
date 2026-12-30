@@ -2,7 +2,7 @@
 
 project:
   name: ghostjob-radar
-  version: 0.1.0
+  version: 0.2.0
   timezone: America/Chicago
 
 # Role family filters (applied to job titles during ingestion/normalization)
@@ -18,6 +18,7 @@ roles:
       - '\bdata\s+analytics\s+engineer\b'
       - '\bbi\s+engineer\b'
       - '\bbusiness\s+intelligence\s+engineer\b'
+      - '\bdata\s+modeling\s+engineer\b'
     DE:
       - '\bdata\s+engineer\b'
       - '\bdata\s+platform\s+engineer\b'
@@ -27,13 +28,17 @@ roles:
       - '\bbig\s+data\s+engineer\b'
       - '\bdata\s+pipeline\s+engineer\b'
       - '\bdatabase\s+engineer\b'
+      - '\bstreaming\s+engineer\b'
+      - '\bdata\s+systems\s+engineer\b'
     DS:
       - '\bdata\s+scientist\b'
       - '\bapplied\s+scientist\b'
       - '\bdecision\s+scientist\b'
-      - '\bmachine\s+learning\s+scientist\b'
-      - '\bresearch\s+scientist\b.*\b(?:data|ml|ai)\b'
-      - '\bquantitative\s+analyst\b'
+      - '\bmachine\s+learning\s+(?:scientist|engineer)\b'
+      - '\bml\s+engineer\b'
+      - '\bai\s+scientist\b'
+      - '\bresearch\s+scientist\b.*\b(?:data|ml|ai|applied)\b'
+      - '\bquantitative\s+(?:analyst|researcher)\b'
     DA:
       - '\bdata\s+analyst\b'
       - '\bbusiness\s+intelligence\s+analyst\b'
@@ -45,6 +50,8 @@ roles:
       - '\breporting\s+analyst\b'
       - '\binsights\s+analyst\b'
       - '\bsql\s+analyst\b'
+      - '\bdecision\s+analyst\b'
+      - '\bbusiness\s+analyst\b.*\bdata\b'
   exclude_title_keywords:
     - '\baccount\s+executive\b'
     - '\bsales\s+representative\b'
@@ -62,6 +69,10 @@ locations:
       patterns:
         - 'san antonio'
         - '\bsatx\b'
+        - '\bjbsa\b'
+        - '\blackland\b'
+        - '\bfort sam\b'
+        - '\brandolph\b'
     texas:
       enabled: true
       patterns:
@@ -72,16 +83,21 @@ locations:
         - '\bhouston\b'
         - '\bfort worth\b'
         - '\bplano\b'
+        - '\birving\b'
+        - '\bfrisco\b'
+        - '\bround rock\b'
     remote_us:
       enabled: true
       patterns:
-        - 'remote.*(?:usa|u\.s\.|united states|\bus\b)'
-        - '(?:usa|u\.s\.|united states|\bus\b).*remote'
-        - 'anywhere in the us'
+        - 'remote.*(?:usa|u\.s\.|united states|\bus\b|north america|americas)'
+        - '(?:usa|u\.s\.|united states|\bus\b|north america|americas).*remote'
+        - 'anywhere in the u\.?s\.?'
+        - 'location negotiable'
         - '^remote$'
         - 'remote\s*\(us\)'
         - 'worldwide'
         - 'work from home'
+        - '^(?:usa|united states|u\.s\.|us)$'
 
 # Public, legal API/ATS sources (no HTML scraping)
 sources:
@@ -105,35 +121,154 @@ sources:
       - 'data analyst'
       - 'data engineer'
       - 'data scientist'
+    locations:
+      - null
+      - 'San Antonio, Texas'
+    include_remote_search: true
     results_per_page: 25
     timeout_seconds: 20
-    # Requires USAJOBS_API_KEY and USAJOBS_USER_AGENT in .env; gracefully skipped if unset.
+    # Reads USAJOBS_API_KEY and USAJOBS_USER_AGENT from .env; skips gracefully if unset.
 
   greenhouse:
     enabled: true
-    timeout_seconds: 20
+    timeout_seconds: 15
     boards:
       - slug: 'stripe'
         name: 'Stripe'
       - slug: 'databricks'
         name: 'Databricks'
-      - slug: 'dbt'
-        name: 'dbt Labs'
-      - slug: 'airbnb'
-        name: 'Airbnb'
+      - slug: 'doordashusa'
+        name: 'DoorDash'
+      - slug: 'coinbase'
+        name: 'Coinbase'
       - slug: 'cloudflare'
         name: 'Cloudflare'
+      - slug: 'gitlab'
+        name: 'GitLab'
+      - slug: 'figma'
+        name: 'Figma'
+      - slug: 'scaleai'
+        name: 'Scale AI'
+      - slug: 'duolingo'
+        name: 'Duolingo'
+      - slug: 'dropbox'
+        name: 'Dropbox'
+      - slug: 'robinhood'
+        name: 'Robinhood'
+      - slug: 'instacart'
+        name: 'Instacart'
+      - slug: 'toast'
+        name: 'Toast'
+      - slug: 'airbnb'
+        name: 'Airbnb'
+      - slug: 'discord'
+        name: 'Discord'
+      - slug: 'reddit'
+        name: 'Reddit'
+      - slug: 'brex'
+        name: 'Brex'
+      - slug: 'gusto'
+        name: 'Gusto'
+      - slug: 'chime'
+        name: 'Chime'
+      - slug: 'pinterest'
+        name: 'Pinterest'
+      - slug: 'affirm'
+        name: 'Affirm'
+      - slug: 'twilio'
+        name: 'Twilio'
+      - slug: 'samsara'
+        name: 'Samsara'
+      - slug: 'mongodb'
+        name: 'MongoDB'
+      - slug: 'elastic'
+        name: 'Elastic'
+      - slug: 'andurilindustries'
+        name: 'Anduril'
+      - slug: 'grafanalabs'
+        name: 'Grafana Labs'
+      - slug: 'fivetran'
+        name: 'Fivetran'
+      - slug: 'dbt'
+        name: 'dbt Labs'
+      - slug: 'heb'
+        name: 'H-E-B'
+      - slug: 'crowdstrike'
+        name: 'CrowdStrike'
+      - slug: 'capitalone'
+        name: 'Capital One'
 
   lever:
     enabled: true
-    timeout_seconds: 20
+    timeout_seconds: 15
     boards:
       - slug: 'palantir'
         name: 'Palantir'
       - slug: 'plaid'
         name: 'Plaid'
+      - slug: 'spotify'
+        name: 'Spotify'
+      - slug: 'netflix'
+        name: 'Netflix'
       - slug: 'netlify'
         name: 'Netlify'
+      - slug: 'atlassian'
+        name: 'Atlassian'
+      - slug: 'zoox'
+        name: 'Zoox'
+      - slug: 'welocalize'
+        name: 'Welocalize'
+      - slug: 'shieldai'
+        name: 'Shield AI'
+      - slug: 'matchgroup'
+        name: 'Match Group'
+
+  ashby:
+    enabled: true
+    timeout_seconds: 15
+    boards:
+      - slug: 'snowflake'
+        name: 'Snowflake'
+      - slug: 'notion'
+        name: 'Notion'
+      - slug: 'ramp'
+        name: 'Ramp'
+      - slug: 'openai'
+        name: 'OpenAI'
+      - slug: 'linear'
+        name: 'Linear'
+      - slug: 'cohere'
+        name: 'Cohere'
+      - slug: 'modal'
+        name: 'Modal'
+      - slug: 'motherduck'
+        name: 'MotherDuck'
+      - slug: 'supabase'
+        name: 'Supabase'
+      - slug: 'posthog'
+        name: 'PostHog'
+      - slug: 'hex'
+        name: 'Hex'
+      - slug: 'resend'
+        name: 'Resend'
+      - slug: 'replit'
+        name: 'Replit'
+      - slug: 'vanta'
+        name: 'Vanta'
+      - slug: 'vercel'
+        name: 'Vercel'
+      - slug: 'deel'
+        name: 'Deel'
+      - slug: 'kraken.com'
+        name: 'Kraken'
+      - slug: 'watershed'
+        name: 'Watershed'
+      - slug: 'cursor'
+        name: 'Cursor'
+      - slug: 'perplexity'
+        name: 'Perplexity'
+      - slug: 'saronic'
+        name: 'Saronic'
 
 # Storage paths (relative to repo root)
 storage:

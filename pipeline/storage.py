@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     ghost_score INTEGER NOT NULL DEFAULT 0,
     risk_tier VARCHAR NOT NULL DEFAULT 'Low',
+    experience_level VARCHAR NOT NULL DEFAULT 'Mid',
     risk_reasons_json VARCHAR NOT NULL DEFAULT '[]',
     skills_json VARCHAR NOT NULL DEFAULT '[]'
 );
@@ -106,6 +107,10 @@ class JobStore:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = duckdb.connect(str(self.db_path))
         self.conn.execute(SCHEMA_SQL)
+        # Lightweight forward migration for pre-existing DuckDB files
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_level VARCHAR DEFAULT 'Mid'"
+        )
 
     def close(self) -> None:
         self.conn.close()
@@ -333,13 +338,14 @@ class JobStore:
         return results
 
     def update_enrichments(self, jobs: list[dict[str, Any]]) -> None:
-        """Persist computed ghost scores, tiers, reasons, and extracted skills."""
+        """Persist computed ghost scores, tiers, experience levels, reasons, and extracted skills."""
         for job in jobs:
             self.conn.execute(
                 """
                 UPDATE jobs SET
                     ghost_score = ?,
                     risk_tier = ?,
+                    experience_level = ?,
                     risk_reasons_json = ?,
                     near_dup_similarity = ?,
                     near_dup_of = ?,
@@ -349,6 +355,7 @@ class JobStore:
                 [
                     int(job["ghost_score"]),
                     job["risk_tier"],
+                    job.get("experience_level", "Mid"),
                     json.dumps(job.get("risk_reasons", [])),
                     float(job.get("near_dup_similarity", 0.0)),
                     job.get("near_dup_of"),

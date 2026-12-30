@@ -27,9 +27,10 @@ flowchart LR
     subgraph Sources["Public APIs & ATS Feeds (No Scraping)"]
         RM["Remotive API"]
         AB["Arbeitnow API"]
-        USA["USAJobs API (Optional Key)"]
-        GH["Greenhouse Board JSON"]
-        LV["Lever Board JSON"]
+        USA["USAJobs API (.env Key)"]
+        GH["Greenhouse Boards"]
+        LV["Lever Boards"]
+        AS["Ashby Boards"]
     end
 
     subgraph Pipeline["pipeline/ (Bronze → Silver)"]
@@ -50,7 +51,7 @@ flowchart LR
         UI["index.html + app.js\nKPI Strip | Skill Chart | Explorer"]
     end
 
-    RM & AB & USA & GH & LV --> CONN
+    RM & AB & USA & GH & LV & AS --> CONN
     CONN --> RAW
     CONN --> VAL
     VAL --> DDB
@@ -111,28 +112,31 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Run in Demo Mode (Instant, No Network Required)
+### 2. Run Live Ingestion (Default Mode)
+
+```bash
+# Runs all enabled public API & ATS feeds (Remotive, Arbeitnow, USAJobs, Greenhouse, Lever, Ashby)
+python -m pipeline.run
+
+# Run specific connectors only
+python -m pipeline.run --sources greenhouse,ashby,usajobs
+
+# Disable San Antonio / Texas / Remote US location filter to inspect all US/global roles
+python -m pipeline.run --all-locations
+
+# One-click Windows runner (logs to data/logs/ and optionally opens dashboard)
+.\run_daily.ps1 -OpenDashboard
+```
+
+Optional USAJobs credentials: copy `.env.example` to `.env` and fill in `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT`. Both are loaded automatically via `python-dotenv` and are never printed, logged, or committed.
+
+### 3. Opt-In Demo Mode (Offline Preview)
 
 ```bash
 python -m pipeline.run --demo
 ```
 
-This creates a realistic 26-posting dataset covering clean roles, stale evergreen roles, exact hash reposts, TF-IDF near-duplicates, entry-level traps, boilerplate spam, and suspicious domains, loads it into `data/ghostjob.duckdb`, and exports `dashboard/data.json` + `dashboard/data.js`.
-
-### 3. Run Against Live Public Feeds
-
-```bash
-# Run all enabled public feeds (USAJobs skips gracefully if unset in .env)
-python -m pipeline.run --live
-
-# Run specific connectors only
-python -m pipeline.run --live --sources remotive,greenhouse
-
-# Disable San Antonio / Texas / Remote US location filter to inspect all US/global roles
-python -m pipeline.run --live --sources remotive --all-locations
-```
-
-Optional USAJobs credentials: copy `.env.example` to `.env` and fill in `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT`.
+This creates a realistic 26-posting sample dataset covering clean roles, stale evergreen roles, exact hash reposts, TF-IDF near-duplicates, entry-level traps, boilerplate spam, and suspicious domains, loads it into `data/ghostjob.duckdb`, and exports `dashboard/data.json` + `dashboard/data.js`.
 
 ### 4. Open the Dashboard
 
@@ -209,7 +213,31 @@ LIMIT 5;
 
 ---
 
-## Automating Daily Runs (GitHub Actions Example)
+## Automating Daily Runs
+
+### Windows Task Scheduler (`run_daily.ps1`)
+
+Scheduling [`run_daily.ps1`](run_daily.ps1) once a day builds your local DuckDB history automatically so repost detection and days-open scoring get sharper every week. Logs are written to `data/logs/radar-YYYY-MM-DD.log` (gitignored).
+
+**Option A — PowerShell (one-liner, runs daily at 8:00 AM):**
+```powershell
+$Repo = (Get-Location).Path
+$Action = New-ScheduledTaskAction -Execute "powershell.exe" `
+  -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$Repo\run_daily.ps1`""
+$Trigger = New-ScheduledTaskTrigger -Daily -At 8:00AM
+Register-ScheduledTask -TaskName "GhostJobRadarDaily" -Action $Action -Trigger $Trigger -Description "Daily live refresh for ghostjob-radar"
+```
+
+**Option B — Task Scheduler GUI:**
+1. Open **Task Scheduler** → **Create Basic Task…** → name it `GhostJobRadarDaily`.
+2. Trigger: **Daily** at your preferred morning time (e.g., `8:00 AM`).
+3. Action: **Start a program**
+   - Program/script: `powershell.exe`
+   - Add arguments: `-NoProfile -ExecutionPolicy Bypass -File "C:\path\to\ghostjob-radar\run_daily.ps1"`
+   - Start in: `C:\path\to\ghostjob-radar`
+4. Click **Finish**, then right-click the task → **Run** once to verify the log file in `data/logs/`.
+
+### GitHub Actions (Cloud Daily Refresh)
 
 Want a self-updating dashboard on GitHub Pages? Add `.github/workflows/daily_radar.yml`:
 

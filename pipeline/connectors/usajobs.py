@@ -34,7 +34,10 @@ class USAJobsConnector(BaseConnector):
     def fetch(self) -> list[dict[str, Any]]:
         url = self.config.get("url", "https://data.usajobs.gov/api/search")
         keywords = self.config.get("keywords", ["data analyst", "data engineer", "data scientist"])
+        locations = self.config.get("locations", [None, "San Antonio, Texas"])
+        remote_indicator = self.config.get("include_remote_search", True)
         per_page = int(self.config.get("results_per_page", 25))
+        # Credentials are read directly from environment and never logged.
         headers = {
             "Host": "data.usajobs.gov",
             "User-Agent": os.getenv("USAJOBS_USER_AGENT", "").strip(),
@@ -42,19 +45,44 @@ class USAJobsConnector(BaseConnector):
         }
 
         items: list[dict[str, Any]] = []
-        for keyword in keywords:
-            resp = self.session.get(
-                url,
-                headers=headers,
-                params={"Keyword": keyword, "ResultsPerPage": per_page},
-                timeout=self.timeout,
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            matches = payload.get("SearchResult", {}).get("SearchResultItems", [])
-            items.extend(matches)
+        seen_ids: set[str] = set()
 
-        logger.info("usajobs fetched %d raw postings", len(items))
+        queries: list[dict[str, Any]] = []
+        for keyword in keywords:
+            for loc in locations:
+                params: dict[str, Any] = {"Keyword": keyword, "ResultsPerPage": per_page}
+                if loc:
+                    params["LocationName"] = loc
+                queries.append(params)
+            if remote_indicator:
+                queries.append({"Keyword": keyword, "RemoteIndicator": "True", "ResultsPerPage": per_page})
+
+        for params in queries:
+            try:
+                resp = self.session.get(
+                    url,
+                    headers=headers,
+                    params=params,
+                    timeout=self.timeout,
+                )
+                if resp.status_code in (401, 403, 429):
+                    logger.warning("usajobs query returned HTTP %s; skipping query", resp.status_code)
+                    continue
+                resp.raise_for_status()
+                payload = resp.json()
+                matches = payload.get("SearchResult", {}).get("SearchResultItems", [])
+                for match in matches:
+                    oid = str(match.get("MatchedObjectId") or "")
+                    if oid and oid in seen_ids:
+                        continue
+                    if oid:
+                        seen_ids.add(oid)
+                    items.append(match)
+            except Exception as exc:
+                # Log error class only so no request headers/credentials can leak.
+                logger.warning("usajobs query skipped due to %s", type(exc).__name__)
+
+        logger.info("usajobs fetched %d unique raw postings", len(items))
         return items
 
     def normalize_item(self, item: dict[str, Any]) -> dict[str, Any] | None:
@@ -72,7 +100,13 @@ class USAJobsConnector(BaseConnector):
 
         locations = [loc.get("LocationName", "") for loc in desc_obj.get("PositionLocation", [])]
         location = "; ".join(loc for loc in locations if loc) or "United States"
-        is_remote = bool(user_area.get("TeleworkEligible", False)) and "remote" in location.lower()
+        loc_lower = location.lower()
+        is_remote = (
+            "remote" in loc_lower
+            or "anywhere in the u.s." in loc_lower
+            or "location negotiable" in loc_lower
+            or bool(user_area.get("RemoteIndicator", False))
+        )
 
         remuneration = desc_obj.get("PositionRemuneration", [])
         salary_min: float | None = None

@@ -24,6 +24,8 @@ class GreenhouseConnector(BaseConnector):
     def fetch(self) -> list[dict[str, Any]]:
         boards = self.config.get("boards", [])
         all_jobs: list[dict[str, Any]] = []
+        self.board_stats: dict[str, int] = {}
+        self.skipped_boards: list[str] = []
 
         for board in boards:
             slug = board.get("slug")
@@ -33,14 +35,20 @@ class GreenhouseConnector(BaseConnector):
             url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
             try:
                 resp = self.session.get(url, params={"content": "true"}, timeout=self.timeout)
+                if resp.status_code in (404, 410, 429):
+                    self.skipped_boards.append(f"{slug} (HTTP {resp.status_code})")
+                    logger.info("greenhouse/%s skipped (HTTP %s)", slug, resp.status_code)
+                    continue
                 resp.raise_for_status()
-                jobs = resp.json().get("jobs", [])
+                jobs = resp.json().get("jobs", []) or []
                 for job in jobs:
                     job["_board_slug"] = slug
                     job["_board_name"] = display_name
                 all_jobs.extend(jobs)
+                self.board_stats[slug] = len(jobs)
                 logger.info("greenhouse/%s fetched %d raw postings", slug, len(jobs))
             except Exception as exc:
+                self.skipped_boards.append(f"{slug} ({type(exc).__name__})")
                 logger.warning("greenhouse/%s skipped due to error: %s", slug, exc)
 
         return all_jobs

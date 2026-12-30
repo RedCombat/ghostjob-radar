@@ -57,6 +57,18 @@
       </div>
     </section>
 
+    <!-- Top 10 Freshest Low-Risk Picks -->
+    <section class="card picks-card" aria-label="Top 10 Picks">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Top 10 Freshest Low-Risk Picks — San Antonio, TX · Texas · Remote US</h2>
+          <p class="card-subtitle">Ranked by lowest ghost risk, freshness, priority location (SA &gt; Remote &gt; TX), and Entry/Mid accessibility</p>
+        </div>
+        <span id="picks-count" class="pill pill-live">Top 10</span>
+      </div>
+      <div id="top-picks-grid" class="picks-grid"></div>
+    </section>
+
     <!-- Analytics Row -->
     <section class="analytics-grid">
       <div class="card">
@@ -111,7 +123,12 @@
           <h2 class="card-title">Interactive Job Feed &amp; Ghost-Score Explorer</h2>
           <p class="card-subtitle">Click any posting row to inspect itemized risk signals, detected skills, and source link</p>
         </div>
-        <span id="table-count" class="pill">0 postings</span>
+        <div class="header-actions">
+          <span id="table-count" class="pill">0 postings</span>
+          <button id="export-csv-btn" class="btn-export" type="button" title="Export currently filtered jobs to CSV">
+            &#8681; Export CSV
+          </button>
+        </div>
       </div>
 
       <div class="filters">
@@ -122,6 +139,16 @@
           <button class="role-btn" data-role="DE">DE</button>
           <button class="role-btn" data-role="DS">DS</button>
           <button class="role-btn" data-role="AE">AE</button>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Level</span>
+          <select id="level-filter" class="select" aria-label="Filter by experience level">
+            <option value="ALL">All Levels</option>
+            <option value="Entry / New Grad">Entry / New Grad</option>
+            <option value="Mid">Mid</option>
+            <option value="Senior">Senior</option>
+          </select>
         </div>
 
         <div class="filter-group">
@@ -162,7 +189,7 @@
     </section>
 
     <footer>
-      <span>ghostjob-radar · Public APIs only (Remotive, Arbeitnow, USAJobs, Greenhouse, Lever)</span>
+      <span>ghostjob-radar · Public APIs only (Remotive, Arbeitnow, USAJobs, Greenhouse, Lever, Ashby)</span>
       <span>Storage: DuckDB · Scoring: Deterministic + TF-IDF Cosine Similarity · Static Zero-Backend UI</span>
     </footer>
   </div>

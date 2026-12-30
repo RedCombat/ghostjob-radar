@@ -6,12 +6,14 @@ from pathlib import Path
 
 import yaml
 
+from pipeline.connectors.ashby import AshbyConnector
 from pipeline.connectors.base import compute_annual_salary_mid, parse_salary_text, strip_html
 from pipeline.connectors.greenhouse import GreenhouseConnector
 from pipeline.connectors.lever import LeverConnector
 from pipeline.connectors.remotive import RemotiveConnector
 from pipeline.connectors.usajobs import USAJobsConnector
-from pipeline.filters import JobFilter
+from pipeline.filters import JobFilter, classify_experience_level
+from pipeline.run import parse_args
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -118,3 +120,53 @@ def test_remotive_greenhouse_lever_normalize_sample_items():
     assert norm_lv is not None
     assert norm_lv["is_remote"] is True
     assert norm_lv["posted_at"] is not None
+
+
+def test_ashby_normalizes_structured_compensation_and_location():
+    ab = AshbyConnector({"enabled": True})
+    norm_ab = ab.normalize_item(
+        {
+            "id": "ash-1",
+            "_board_slug": "ramp",
+            "_board_name": "Ramp",
+            "jobUrl": "https://jobs.ashbyhq.com/ramp/ash-1",
+            "title": "Analytics Engineer",
+            "location": "Remote - US",
+            "isRemote": True,
+            "publishedAt": "2026-12-22T15:00:00Z",
+            "descriptionPlain": "Own dbt, Snowflake, SQL, and Python pipelines.",
+            "compensation": {
+                "summaryComponents": [
+                    {
+                        "compensationType": "Salary",
+                        "minValue": 140000,
+                        "maxValue": 175000,
+                        "currencyCode": "USD",
+                        "interval": "1 YEAR",
+                    }
+                ]
+            },
+        }
+    )
+    assert norm_ab is not None
+    assert norm_ab["company"] == "Ramp"
+    assert norm_ab["is_remote"] is True
+    assert norm_ab["salary_min"] == 140000.0
+    assert norm_ab["salary_max"] == 175000.0
+
+
+def test_classify_experience_level_buckets():
+    assert classify_experience_level("Data Analyst Intern") == "Entry / New Grad"
+    assert classify_experience_level("New Grad Data Scientist") == "Entry / New Grad"
+    assert classify_experience_level("Senior Data Engineer") == "Senior"
+    assert classify_experience_level("Staff Machine Learning Engineer") == "Senior"
+    assert classify_experience_level("Data Analyst", "Requires 6+ years of experience.") == "Senior"
+    assert classify_experience_level("Data Analyst", "Requires 1-2 years of SQL experience.") == "Entry / New Grad"
+    assert classify_experience_level("Data Engineer", "Requires 3+ years of Python and SQL.") == "Mid"
+
+
+def test_cli_defaults_to_live_mode():
+    args_default = parse_args([])
+    assert args_default.demo is False
+    args_demo = parse_args(["--demo"])
+    assert args_demo.demo is True

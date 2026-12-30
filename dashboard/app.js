@@ -4,6 +4,7 @@
   const state = {
     data: null,
     role: "ALL",
+    level: "ALL",
     location: "ALL",
     maxScore: 100,
     search: "",
@@ -92,6 +93,7 @@
     const q = state.search.trim().toLowerCase();
     const list = (state.data?.jobs || []).filter((job) => {
       if (state.role !== "ALL" && job.role_family !== state.role) return false;
+      if (state.level !== "ALL" && (job.experience_level || "Mid") !== state.level) return false;
       if (state.location !== "ALL" && job.location_bucket !== state.location) return false;
       if (job.ghost_score > state.maxScore) return false;
       if (q) {
@@ -99,6 +101,7 @@
           job.title,
           job.company,
           job.location,
+          job.experience_level,
           job.source,
           ...(job.skills || []),
         ]
@@ -330,6 +333,137 @@
     tooltip.style.top = `${y}px`;
   }
 
+  function formatLocationDisplay(job) {
+    const loc = String(job.location || "Unspecified");
+    const parts = loc.split(";").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 2) {
+      const label = job.location_bucket === "San Antonio, TX" ? "San Antonio, TX" : parts[0];
+      return `<span title="${escapeHtml(loc)}">${escapeHtml(label)} <span class="dim">(+${parts.length - 1} locations)</span></span>`;
+    }
+    if (loc.length > 52) {
+      return `<span title="${escapeHtml(loc)}">${escapeHtml(loc.slice(0, 49))}…</span>`;
+    }
+    return escapeHtml(loc);
+  }
+
+  function locationHighlightTag(job) {
+    if (job.location_bucket === "San Antonio, TX") {
+      return '<span class="tag-satx">&#9733; San Antonio</span>';
+    }
+    if (job.location_bucket === "Remote") {
+      return '<span class="tag-remote">Remote US</span>';
+    }
+    return "";
+  }
+
+  function levelTag(level) {
+    const lv = level || "Mid";
+    const cls = lv === "Entry / New Grad" ? "tag-level tag-entry" : "tag-level";
+    return `<span class="${cls}">${escapeHtml(lv)}</span>`;
+  }
+
+  function renderTopPicks() {
+    const grid = el("top-picks-grid");
+    const picks = (state.data.top_picks || []).slice(0, 10);
+    el("picks-count").textContent = `${picks.length} Picks`;
+    if (!picks.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">No top picks available yet.</div>';
+      return;
+    }
+    grid.innerHTML = picks
+      .map(
+        (job, idx) => `
+        <a class="pick-item" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">
+          <div>
+            <div class="pick-title">
+              <span class="pick-rank">#${idx + 1}</span>${escapeHtml(job.title)}
+            </div>
+            <div class="pick-meta">
+              <span>${escapeHtml(job.company)}</span>
+              <span class="badge-role role-${escapeHtml(job.role_family)}">${escapeHtml(job.role_family)}</span>
+              ${levelTag(job.experience_level)}
+              ${locationHighlightTag(job)}
+            </div>
+          </div>
+          <div class="pick-right">
+            <span class="score-pill tier-${escapeHtml(job.risk_tier)}">${job.ghost_score} · ${escapeHtml(job.risk_tier)}</span>
+            <span class="mono dim" style="font-size:11px;">${job.days_open}d · ${escapeHtml(job.source)}</span>
+          </div>
+        </a>
+      `
+      )
+      .join("");
+  }
+
+  function csvCell(val) {
+    const str = String(val ?? "");
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replaceAll('"', '""')}"`;
+    }
+    return str;
+  }
+
+  function exportFilteredCsv() {
+    const rows = getFilteredJobs();
+    if (!rows.length) {
+      alert("No filtered jobs to export.");
+      return;
+    }
+    const headers = [
+      "title",
+      "company",
+      "role_family",
+      "experience_level",
+      "location",
+      "location_bucket",
+      "source",
+      "ghost_score",
+      "risk_tier",
+      "days_open",
+      "repost_count",
+      "salary_min",
+      "salary_max",
+      "annual_salary_mid",
+      "skills",
+      "url",
+    ];
+    const lines = [headers.join(",")];
+    rows.forEach((j) => {
+      lines.push(
+        [
+          j.title,
+          j.company,
+          j.role_family,
+          j.experience_level || "Mid",
+          j.location,
+          j.location_bucket,
+          j.source,
+          j.ghost_score,
+          j.risk_tier,
+          j.days_open,
+          j.repost_count,
+          j.salary_min ?? "",
+          j.salary_max ?? "",
+          j.annual_salary_mid ?? "",
+          (j.skills || []).join("; "),
+          j.url,
+        ]
+          .map(csvCell)
+          .join(",")
+      );
+    });
+    const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `ghostjob-radar-${stamp}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
   function renderJobTable(filtered) {
     const tbody = el("job-tbody");
     el("table-count").textContent = `${filtered.length} posting${filtered.length === 1 ? "" : "s"}`;
@@ -407,15 +541,22 @@
           `;
         }
 
+        const rowClass =
+          job.location_bucket === "San Antonio, TX"
+            ? "satx-row"
+            : job.location_bucket === "Remote"
+            ? "priority-row"
+            : "";
+
         return `
-          <tr class="job-row ${isExpanded ? "expanded" : ""}" data-uid="${escapeHtml(job.job_uid)}">
+          <tr class="job-row ${rowClass} ${isExpanded ? "expanded" : ""}" data-uid="${escapeHtml(job.job_uid)}">
             <td>
               <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}</div>
-              <div class="job-sub">${escapeHtml(job.company)}${repostTag}</div>
+              <div class="job-sub">${escapeHtml(job.company)} · ${levelTag(job.experience_level)}${repostTag}</div>
             </td>
             <td><span class="badge-role role-${escapeHtml(job.role_family)}">${escapeHtml(job.role_family)}</span></td>
             <td>
-              <div>${escapeHtml(job.location)}</div>
+              <div>${formatLocationDisplay(job)} ${locationHighlightTag(job)}</div>
               <div class="job-sub">${escapeHtml(job.source)}</div>
             </td>
             <td class="mono">${formatSalaryRange(job)}</td>
@@ -459,11 +600,19 @@
       });
     });
 
+    el("level-filter").addEventListener("change", (e) => {
+      state.level = e.target.value;
+      state.expandedUid = null;
+      renderAll();
+    });
+
     el("loc-filter").addEventListener("change", (e) => {
       state.location = e.target.value;
       state.expandedUid = null;
       renderAll();
     });
+
+    el("export-csv-btn").addEventListener("click", exportFilteredCsv);
 
     el("score-filter").addEventListener("input", (e) => {
       state.maxScore = Number(e.target.value);
@@ -478,6 +627,7 @@
 
     el("reset-btn").addEventListener("click", () => {
       state.role = "ALL";
+      state.level = "ALL";
       state.location = "ALL";
       state.maxScore = 100;
       state.search = "";
@@ -487,6 +637,7 @@
       document.querySelectorAll(".role-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.role === "ALL");
       });
+      el("level-filter").value = "ALL";
       el("loc-filter").value = "ALL";
       el("score-filter").value = "100";
       el("score-val").textContent = "100";
@@ -521,6 +672,7 @@
     try {
       state.data = await loadData();
       renderHeader();
+      renderTopPicks();
       renderQualitySummary();
       renderSkillChart();
       bindControls();

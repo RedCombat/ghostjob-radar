@@ -8,6 +8,45 @@ from typing import Any
 from pipeline.models import RoleFamily
 
 
+ExperienceLevel = str  # "Entry / New Grad" | "Mid" | "Senior"
+
+_ENTRY_TITLE_RE = re.compile(
+    r"\b(?:intern(?:ship)?|co-?op|new\s+grad(?:uate)?|entry[\s-]?level|junior|jr\.?|associate|"
+    r"early[\s-]?career|university\s+grad(?:uate)?|campus|apprentice|level\s*i\b|\bi\b(?:\s*[-,]|$))\b",
+    re.IGNORECASE,
+)
+_SENIOR_TITLE_RE = re.compile(
+    r"\b(?:senior|sr\.?|staff|principal|lead|manager|director|vp|vice\s+president|head\s+of|"
+    r"architect|distinguished|fellow|executive|chief|team\s+lead|tech\s+lead|iii|iv|v)\b",
+    re.IGNORECASE,
+)
+_YEARS_REQ_RE = re.compile(
+    r"\b(\d{1,2})\s*(?:\+|-\s*\d{1,2}|to\s*\d{1,2})?\s*\+?\s*years?(?:\s+of)?\s+"
+    r"(?:[\w/+-]+\s+){0,2}experience",
+    re.IGNORECASE,
+)
+
+
+def classify_experience_level(title: str, description: str = "") -> ExperienceLevel:
+    """Classify a posting as 'Entry / New Grad', 'Mid', or 'Senior'."""
+    t = (title or "").strip()
+    if _SENIOR_TITLE_RE.search(t):
+        return "Senior"
+    if _ENTRY_TITLE_RE.search(t):
+        return "Entry / New Grad"
+
+    # Fall back to explicit minimum years mentioned in the description
+    years_found = [int(m.group(1)) for m in _YEARS_REQ_RE.finditer(description or "") if 0 < int(m.group(1)) <= 20]
+    if years_found:
+        min_years = min(years_found)
+        max_years = max(years_found)
+        if min_years >= 5 or max_years >= 7:
+            return "Senior"
+        if min_years <= 2 and max_years <= 2:
+            return "Entry / New Grad"
+    return "Mid"
+
+
 class JobFilter:
     """Filters job titles into DA/DE/DS/AE role families and applies location toggles."""
 
@@ -64,8 +103,10 @@ class JobFilter:
         if is_remote:
             if text.lower() in {"", "unspecified", "remote"}:
                 text = "Remote US"
-            elif re.search(r"\b(?:usa|u\.s\.|united states|us|americas|north america)\b", text, re.IGNORECASE):
+            elif re.search(r"\b(?:usa|u\.s\.|united states|us|americas|north america|anywhere)\b", text, re.IGNORECASE):
                 text = f"Remote {text}"
+        elif re.search(r"^(?:us|usa|united states|u\.s\.)$", text, re.IGNORECASE):
+            text = f"Remote {text}"
 
         for pat in self.active_location_patterns:
             if pat.search(text):
@@ -75,10 +116,15 @@ class JobFilter:
     def match_location_bucket(self, location: str, is_remote: bool = False) -> str:
         """Bucket location into clean UI filter categories."""
         text = (location or "").lower()
-        if "san antonio" in text or re.search(r"\bsatx\b", text):
+        if re.search(r"san antonio|\bsatx\b|\bjbsa\b|\blackland\b|\bfort sam\b|\brandolph\b", text):
             return "San Antonio, TX"
-        if re.search(r"\btexas\b|,\s*tx\b|\baustin\b|\bdallas\b|\bhouston\b|\bfort worth\b|\bplano\b", text):
+        if re.search(
+            r"\btexas\b|,\s*tx\b|\baustin\b|\bdallas\b|\bhouston\b|\bfort worth\b|\bplano\b|\birving\b|\bfrisco\b",
+            text,
+        ):
             return "Texas"
-        if is_remote or "remote" in text or "anywhere" in text or "worldwide" in text:
+        if is_remote or any(k in text for k in ("remote", "anywhere", "worldwide", "location negotiable")):
+            return "Remote"
+        if re.search(r"^(?:us|usa|united states|u\.s\.)$", text.strip()):
             return "Remote"
         return "Other"

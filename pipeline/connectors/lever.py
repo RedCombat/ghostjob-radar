@@ -24,6 +24,8 @@ class LeverConnector(BaseConnector):
     def fetch(self) -> list[dict[str, Any]]:
         boards = self.config.get("boards", [])
         all_jobs: list[dict[str, Any]] = []
+        self.board_stats: dict[str, int] = {}
+        self.skipped_boards: list[str] = []
 
         for board in boards:
             slug = board.get("slug")
@@ -33,16 +35,23 @@ class LeverConnector(BaseConnector):
             url = f"https://api.lever.co/v0/postings/{slug}"
             try:
                 resp = self.session.get(url, params={"mode": "json"}, timeout=self.timeout)
+                if resp.status_code in (404, 410, 429):
+                    self.skipped_boards.append(f"{slug} (HTTP {resp.status_code})")
+                    logger.info("lever/%s skipped (HTTP %s)", slug, resp.status_code)
+                    continue
                 resp.raise_for_status()
                 jobs = resp.json()
                 if not isinstance(jobs, list):
+                    self.skipped_boards.append(f"{slug} (unexpected payload)")
                     continue
                 for job in jobs:
                     job["_board_slug"] = slug
                     job["_board_name"] = display_name
                 all_jobs.extend(jobs)
+                self.board_stats[slug] = len(jobs)
                 logger.info("lever/%s fetched %d raw postings", slug, len(jobs))
             except Exception as exc:
+                self.skipped_boards.append(f"{slug} ({type(exc).__name__})")
                 logger.warning("lever/%s skipped due to error: %s", slug, exc)
 
         return all_jobs
