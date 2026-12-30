@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from pipeline.connectors.base import (
@@ -21,41 +22,51 @@ class AshbyConnector(BaseConnector):
 
     name = "ashby"
 
+    def _fetch_board(self, board: dict[str, Any]) -> tuple[str, list[dict[str, Any]], str | None]:
+        slug = board.get("slug")
+        display_name = board.get("name") or slug
+        if not slug:
+            return "", [], None
+        url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
+        try:
+            resp = self.session.get(
+                url,
+                params={"includeCompensation": "true"},
+                timeout=self.timeout,
+            )
+            if resp.status_code in (404, 410, 429):
+                return slug, [], f"{slug} (HTTP {resp.status_code})"
+            resp.raise_for_status()
+            jobs = resp.json().get("jobs", []) or []
+            listed: list[dict[str, Any]] = []
+            for job in jobs:
+                if job.get("isListed", True) is False:
+                    continue
+                job["_board_slug"] = slug
+                job["_board_name"] = display_name
+                listed.append(job)
+            return slug, listed, None
+        except Exception as exc:
+            return slug, [], f"{slug} ({type(exc).__name__})"
+
     def fetch(self) -> list[dict[str, Any]]:
         boards = self.config.get("boards", [])
+        workers = max(1, int(self.config.get("max_workers", 8)))
         all_jobs: list[dict[str, Any]] = []
         self.board_stats: dict[str, int] = {}
         self.skipped_boards: list[str] = []
 
-        for board in boards:
-            slug = board.get("slug")
-            display_name = board.get("name") or slug
-            if not slug:
-                continue
-            url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
-            try:
-                resp = self.session.get(
-                    url,
-                    params={"includeCompensation": "true"},
-                    timeout=self.timeout,
-                )
-                if resp.status_code in (404, 410, 429):
-                    self.skipped_boards.append(f"{slug} (HTTP {resp.status_code})")
-                    logger.info("ashby/%s skipped (HTTP %s)", slug, resp.status_code)
-                    continue
-                resp.raise_for_status()
-                jobs = resp.json().get("jobs", []) or []
-                for job in jobs:
-                    if job.get("isListed", True) is False:
-                        continue
-                    job["_board_slug"] = slug
-                    job["_board_name"] = display_name
-                    all_jobs.append(job)
-                self.board_stats[slug] = len(jobs)
-                logger.info("ashby/%s fetched %d raw postings", slug, len(jobs))
-            except Exception as exc:
-                self.skipped_boards.append(f"{slug} ({type(exc).__name__})")
-                logger.warning("ashby/%s skipped due to error: %s", slug, exc)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(self._fetch_board, b) for b in boards if b.get("slug")]
+            for future in as_completed(futures):
+                slug, jobs, skip_reason = future.result()
+                if skip_reason:
+                    self.skipped_boards.append(skip_reason)
+                    logger.info("ashby/%s skipped", skip_reason)
+                elif slug:
+                    self.board_stats[slug] = len(jobs)
+                    all_jobs.extend(jobs)
+                    logger.info("ashby/%s fetched %d raw postings", slug, len(jobs))
 
         return all_jobs
 

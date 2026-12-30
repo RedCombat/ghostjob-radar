@@ -22,6 +22,22 @@ def _serialize_dt(val: Any) -> str | None:
     return str(val)
 
 
+def _compute_annual_salary_max(
+    salary_min: float | None,
+    salary_max: float | None,
+    salary_period: str | None = "year",
+) -> float | None:
+    raw = salary_max if (salary_max is not None and salary_max > 0) else salary_min
+    if raw is None or raw <= 0:
+        return None
+    period = (salary_period or "year").lower()
+    if period == "hour":
+        return round(float(raw) * 2080, 2)
+    if period == "month":
+        return round(float(raw) * 12, 2)
+    return round(float(raw), 2)
+
+
 def build_dashboard_payload(
     store: JobStore,
     job_filter: JobFilter,
@@ -57,6 +73,9 @@ def build_dashboard_payload(
             fresh_low_risk += 1
 
         sal_mid = job.get("annual_salary_mid")
+        sal_max_ann = _compute_annual_salary_max(
+            job.get("salary_min"), job.get("salary_max"), job.get("salary_period")
+        )
         if sal_mid is not None and sal_mid > 0:
             salaries.append(float(sal_mid))
 
@@ -65,6 +84,7 @@ def build_dashboard_payload(
         )
         exp_level = job.get("experience_level") or "Mid"
         is_priority = loc_bucket in {"San Antonio, TX", "Remote"}
+        is_100k_plus = bool(sal_max_ann is not None and sal_max_ann >= 100_000)
         title_str = str(job.get("title") or "")
         desc_str = str(job.get("description") or "")
         is_intern_or_phd = bool(
@@ -82,6 +102,7 @@ def build_dashboard_payload(
                 "experience_level": exp_level,
                 "is_intern_or_phd": is_intern_or_phd,
                 "is_sales_eng": is_sales_eng,
+                "is_100k_plus": is_100k_plus,
                 "location": job["location"],
                 "location_bucket": loc_bucket,
                 "is_priority_location": is_priority,
@@ -92,6 +113,7 @@ def build_dashboard_payload(
                 "salary_currency": job.get("salary_currency") or "USD",
                 "salary_period": job.get("salary_period") or "year",
                 "annual_salary_mid": sal_mid,
+                "annual_salary_max": sal_max_ann,
                 "contact_email": job.get("contact_email"),
                 "posted_at": _serialize_dt(job.get("posted_at")),
                 "first_seen_at": _serialize_dt(job.get("first_seen_at")),
@@ -112,11 +134,20 @@ def build_dashboard_payload(
     median_salary = round(statistics.median(salaries)) if salaries else None
 
     exp_counts: dict[str, int] = {"Entry / New Grad": 0, "Mid": 0, "Senior": 0}
-    loc_counts: dict[str, int] = {"San Antonio, TX": 0, "Texas": 0, "Remote": 0, "Other": 0}
+    loc_counts: dict[str, int] = {
+        "San Antonio, TX": 0,
+        "Texas": 0,
+        "Remote": 0,
+        "US Relocation": 0,
+        "Other": 0,
+    }
     company_ages: dict[str, list[int]] = {}
+    count_100k_plus = 0
     for j in jobs_out:
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
         loc_counts[j["location_bucket"]] = loc_counts.get(j["location_bucket"], 0) + 1
+        if j.get("is_100k_plus"):
+            count_100k_plus += 1
         co_key = j["company"].strip()
         company_ages.setdefault(co_key, []).append(int(j["days_open"]))
 
@@ -131,9 +162,10 @@ def build_dashboard_payload(
             "pct_stale_60d": round((stale_60 / total_open) * 100, 1) if total_open else 0.0,
         }
 
-    # Rank Top 10 diverse (max 1 per company), excluding Senior/Staff/Principal/Lead/Director.
-    # Priority: Entry/New Grad > Mid, San Antonio > Remote > Texas, lowest ghost risk, freshest.
-    loc_rank = {"San Antonio, TX": 0, "Remote": 1, "Texas": 2, "Other": 3}
+    # Rank Top 10 diverse (max 1 per company), excluding Senior/Staff/Principal/Lead/Director,
+    # PhD/Internships, Sales Engineers, and risk > 35.
+    # Priority: Entry/New Grad > Mid, $100k+ disclosed bonus, lowest ghost risk, freshest, location.
+    loc_rank = {"San Antonio, TX": 0, "Remote": 1, "US Relocation": 2, "Texas": 3, "Other": 4}
     exp_rank = {"Entry / New Grad": 0, "Mid": 1, "Senior": 2}
     senior_guard_re = re.compile(
         r"\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b",
@@ -154,9 +186,10 @@ def build_dashboard_payload(
             candidates,
             key=lambda j: (
                 exp_rank.get(j["experience_level"], 2),
-                loc_rank.get(j["location_bucket"], 3),
+                0 if j.get("is_100k_plus") else 1,
                 j["ghost_score"],
                 j["days_open"],
+                loc_rank.get(j["location_bucket"], 4),
             ),
         )
         picked: list[dict[str, Any]] = []
@@ -194,6 +227,7 @@ def build_dashboard_payload(
             "avg_ghost_score": avg_score,
             "median_salary": median_salary,
             "disclosed_salary_count": len(salaries),
+            "count_100k_plus": count_100k_plus,
         },
         "breakdowns": {
             "roles": role_counts,

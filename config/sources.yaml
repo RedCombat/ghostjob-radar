@@ -2,7 +2,7 @@
 
 project:
   name: ghostjob-radar
-  version: 0.2.0
+  version: 0.3.0
   timezone: America/Chicago
 
 # Role family filters (applied to job titles during ingestion/normalization)
@@ -81,45 +81,11 @@ roles:
     - '\bcivil\s+engineer\b'
     - '\bconstruction\b'
 
-# Location filter toggles (when enabled=false, all locations pass through)
+# Location filter: accepts ALL valid US locations (cities/states nationwide + Remote US),
+# while rejecting clearly non-US-only roles (EU/UK/India/Canada/APAC/LATAM).
 locations:
   enabled: true
-  allow_all_if_empty: true
-  toggles:
-    san_antonio_tx:
-      enabled: true
-      patterns:
-        - 'san antonio'
-        - '\bsatx\b'
-        - '\bjbsa\b'
-        - '\blackland\b'
-        - '\bfort sam\b'
-        - '\brandolph\b'
-    texas:
-      enabled: true
-      patterns:
-        - '\btexas\b'
-        - ',\s*tx\b'
-        - '\baustin\b'
-        - '\bdallas\b'
-        - '\bhouston\b'
-        - '\bfort worth\b'
-        - '\bplano\b'
-        - '\birving\b'
-        - '\bfrisco\b'
-        - '\bround rock\b'
-    remote_us:
-      enabled: true
-      patterns:
-        - 'remote.*(?:usa|u\.s\.|united states|\bus\b|north america|americas)'
-        - '(?:usa|u\.s\.|united states|\bus\b|north america|americas).*remote'
-        - 'anywhere in the u\.?s\.?'
-        - 'location negotiable'
-        - '^remote$'
-        - 'remote\s*\(us\)'
-        - 'worldwide'
-        - 'work from home'
-        - '^(?:usa|united states|u\.s\.|us)$'
+  mode: nationwide_us
 
 # Public, legal API/ATS sources (no HTML scraping)
 sources:
@@ -128,169 +94,180 @@ sources:
     url: 'https://remotive.com/api/remote-jobs'
     params:
       category: 'data'
-    timeout_seconds: 20
+    timeout_seconds: 15
 
   arbeitnow:
     enabled: true
     url: 'https://www.arbeitnow.com/api/job-board-api'
     max_pages: 2
-    timeout_seconds: 20
+    timeout_seconds: 15
 
   usajobs:
     enabled: true
     url: 'https://data.usajobs.gov/api/search'
     keywords:
-      - 'data analyst'
-      - 'data engineer'
       - 'data scientist'
+      - 'data engineer'
+      - 'data analyst'
+      - 'computer scientist'
+    job_category_codes:
+      - '1560'  # Data Science
+      - '1550'  # Computer Science
+      - '2210'  # Information Technology Management
     locations:
       - null
-      - 'San Antonio, Texas'
     include_remote_search: true
-    results_per_page: 25
-    timeout_seconds: 20
+    results_per_page: 50
+    timeout_seconds: 18
     # Reads USAJOBS_API_KEY and USAJOBS_USER_AGENT from .env; skips gracefully if unset.
 
   greenhouse:
     enabled: true
-    timeout_seconds: 15
+    max_workers: 10
+    timeout_seconds: 12
     boards:
-      - slug: 'stripe'
-        name: 'Stripe'
-      - slug: 'databricks'
-        name: 'Databricks'
-      - slug: 'doordashusa'
-        name: 'DoorDash'
-      - slug: 'coinbase'
-        name: 'Coinbase'
-      - slug: 'cloudflare'
-        name: 'Cloudflare'
-      - slug: 'gitlab'
-        name: 'GitLab'
-      - slug: 'figma'
-        name: 'Figma'
-      - slug: 'scaleai'
-        name: 'Scale AI'
-      - slug: 'duolingo'
-        name: 'Duolingo'
-      - slug: 'dropbox'
-        name: 'Dropbox'
-      - slug: 'robinhood'
-        name: 'Robinhood'
-      - slug: 'instacart'
-        name: 'Instacart'
-      - slug: 'toast'
-        name: 'Toast'
-      - slug: 'airbnb'
-        name: 'Airbnb'
-      - slug: 'discord'
-        name: 'Discord'
-      - slug: 'reddit'
-        name: 'Reddit'
-      - slug: 'brex'
-        name: 'Brex'
-      - slug: 'gusto'
-        name: 'Gusto'
-      - slug: 'chime'
-        name: 'Chime'
-      - slug: 'pinterest'
-        name: 'Pinterest'
-      - slug: 'affirm'
-        name: 'Affirm'
-      - slug: 'twilio'
-        name: 'Twilio'
-      - slug: 'samsara'
-        name: 'Samsara'
-      - slug: 'mongodb'
-        name: 'MongoDB'
-      - slug: 'elastic'
-        name: 'Elastic'
-      - slug: 'andurilindustries'
-        name: 'Anduril'
-      - slug: 'grafanalabs'
-        name: 'Grafana Labs'
-      - slug: 'fivetran'
-        name: 'Fivetran'
-      - slug: 'dbt'
-        name: 'dbt Labs'
-      - slug: 'heb'
-        name: 'H-E-B'
-      - slug: 'crowdstrike'
-        name: 'CrowdStrike'
-      - slug: 'capitalone'
-        name: 'Capital One'
+      # --- Big Tech / AI / Data ---
+      - {slug: 'anthropic', name: 'Anthropic'}
+      - {slug: 'databricks', name: 'Databricks'}
+      - {slug: 'scaleai', name: 'Scale AI'}
+      - {slug: 'figma', name: 'Figma'}
+      - {slug: 'cloudflare', name: 'Cloudflare'}
+      - {slug: 'gitlab', name: 'GitLab'}
+      - {slug: 'reddit', name: 'Reddit'}
+      - {slug: 'pinterest', name: 'Pinterest'}
+      - {slug: 'dropbox', name: 'Dropbox'}
+      - {slug: 'airbnb', name: 'Airbnb'}
+      - {slug: 'discord', name: 'Discord'}
+      - {slug: 'twitch', name: 'Twitch'}
+      - {slug: 'duolingo', name: 'Duolingo'}
+      - {slug: 'mongodb', name: 'MongoDB'}
+      - {slug: 'elastic', name: 'Elastic'}
+      - {slug: 'grafanalabs', name: 'Grafana Labs'}
+      - {slug: 'fivetran', name: 'Fivetran'}
+      - {slug: 'airtable', name: 'Airtable'}
+      - {slug: 'planetscale', name: 'PlanetScale'}
+      - {slug: 'vercel', name: 'Vercel'}
+      # --- Fintech / Trading / Crypto ---
+      - {slug: 'stripe', name: 'Stripe'}
+      - {slug: 'affirm', name: 'Affirm'}
+      - {slug: 'coinbase', name: 'Coinbase'}
+      - {slug: 'robinhood', name: 'Robinhood'}
+      - {slug: 'brex', name: 'Brex'}
+      - {slug: 'mercury', name: 'Mercury'}
+      - {slug: 'chime', name: 'Chime'}
+      - {slug: 'sofi', name: 'SoFi'}
+      - {slug: 'block', name: 'Block'}
+      - {slug: 'toast', name: 'Toast'}
+      - {slug: 'gusto', name: 'Gusto'}
+      - {slug: 'carta', name: 'Carta'}
+      - {slug: 'checkr', name: 'Checkr'}
+      - {slug: 'kalshi', name: 'Kalshi'}
+      - {slug: 'ripple', name: 'Ripple'}
+      - {slug: 'upgrade', name: 'Upgrade'}
+      - {slug: 'betterment', name: 'Betterment'}
+      # --- Defense / Aerospace / Hardware / Autonomous ---
+      - {slug: 'andurilindustries', name: 'Anduril'}
+      - {slug: 'spacex', name: 'SpaceX'}
+      - {slug: 'rocketlab', name: 'Rocket Lab'}
+      - {slug: 'relativity', name: 'Relativity Space'}
+      - {slug: 'flyzipline', name: 'Zipline'}
+      - {slug: 'samsara', name: 'Samsara'}
+      - {slug: 'waymo', name: 'Waymo'}
+      - {slug: 'nuro', name: 'Nuro'}
+      - {slug: 'archer', name: 'Archer Aviation'}
+      # --- Consumer / Health / Security / Enterprise ---
+      - {slug: 'doordashusa', name: 'DoorDash'}
+      - {slug: 'instacart', name: 'Instacart'}
+      - {slug: 'lyft', name: 'Lyft'}
+      - {slug: 'flexport', name: 'Flexport'}
+      - {slug: 'datadog', name: 'Datadog'}
+      - {slug: 'chainguard', name: 'Chainguard'}
+      - {slug: 'oscar', name: 'Oscar Health'}
+      - {slug: 'flatironhealth', name: 'Flatiron Health'}
+      - {slug: 'recursionpharmaceuticals', name: 'Recursion'}
+      - {slug: 'twilio', name: 'Twilio'}
+      - {slug: 'okta', name: 'Okta'}
+      - {slug: 'zscaler', name: 'Zscaler'}
+      - {slug: 'asana', name: 'Asana'}
+      - {slug: 'webflow', name: 'Webflow'}
+      - {slug: 'epicgames', name: 'Epic Games'}
+      - {slug: 'launchdarkly', name: 'LaunchDarkly'}
+      - {slug: 'rubrik', name: 'Rubrik'}
+      - {slug: 'purestorage', name: 'Pure Storage'}
+      - {slug: 'intercom', name: 'Intercom'}
+      - {slug: 'newrelic', name: 'New Relic'}
+      - {slug: 'klaviyo', name: 'Klaviyo'}
+      - {slug: 'braze', name: 'Braze'}
+      - {slug: 'squarespace', name: 'Squarespace'}
+      - {slug: 'verkada', name: 'Verkada'}
+      - {slug: 'mixpanel', name: 'Mixpanel'}
+      - {slug: 'cockroachlabs', name: 'Cockroach Labs'}
+      - {slug: 'pagerduty', name: 'PagerDuty'}
+      - {slug: 'fastly', name: 'Fastly'}
+      - {slug: 'mozilla', name: 'Mozilla'}
 
   lever:
     enabled: true
-    timeout_seconds: 15
+    max_workers: 6
+    timeout_seconds: 12
     boards:
-      - slug: 'palantir'
-        name: 'Palantir'
-      - slug: 'plaid'
-        name: 'Plaid'
-      - slug: 'spotify'
-        name: 'Spotify'
-      - slug: 'netflix'
-        name: 'Netflix'
-      - slug: 'netlify'
-        name: 'Netlify'
-      - slug: 'atlassian'
-        name: 'Atlassian'
-      - slug: 'zoox'
-        name: 'Zoox'
-      - slug: 'welocalize'
-        name: 'Welocalize'
-      - slug: 'shieldai'
-        name: 'Shield AI'
-      - slug: 'matchgroup'
-        name: 'Match Group'
+      - {slug: 'palantir', name: 'Palantir'}
+      - {slug: 'zoox', name: 'Zoox'}
+      - {slug: 'matchgroup', name: 'Match Group'}
+      - {slug: 'spotify', name: 'Spotify'}
+      - {slug: 'shieldai', name: 'Shield AI'}
+      - {slug: 'weride', name: 'WeRide'}
+      - {slug: 'rigetti', name: 'Rigetti Computing'}
+      - {slug: 'outreach', name: 'Outreach'}
+      - {slug: 'highspot', name: 'Highspot'}
 
   ashby:
     enabled: true
-    timeout_seconds: 15
+    max_workers: 10
+    timeout_seconds: 12
     boards:
-      - slug: 'snowflake'
-        name: 'Snowflake'
-      - slug: 'notion'
-        name: 'Notion'
-      - slug: 'ramp'
-        name: 'Ramp'
-      - slug: 'openai'
-        name: 'OpenAI'
-      - slug: 'linear'
-        name: 'Linear'
-      - slug: 'cohere'
-        name: 'Cohere'
-      - slug: 'modal'
-        name: 'Modal'
-      - slug: 'motherduck'
-        name: 'MotherDuck'
-      - slug: 'supabase'
-        name: 'Supabase'
-      - slug: 'posthog'
-        name: 'PostHog'
-      - slug: 'hex'
-        name: 'Hex'
-      - slug: 'resend'
-        name: 'Resend'
-      - slug: 'replit'
-        name: 'Replit'
-      - slug: 'vanta'
-        name: 'Vanta'
-      - slug: 'vercel'
-        name: 'Vercel'
-      - slug: 'deel'
-        name: 'Deel'
-      - slug: 'kraken.com'
-        name: 'Kraken'
-      - slug: 'watershed'
-        name: 'Watershed'
-      - slug: 'cursor'
-        name: 'Cursor'
-      - slug: 'perplexity'
-        name: 'Perplexity'
-      - slug: 'saronic'
-        name: 'Saronic'
+      - {slug: 'snowflake', name: 'Snowflake'}
+      - {slug: 'openai', name: 'OpenAI'}
+      - {slug: 'notion', name: 'Notion'}
+      - {slug: 'ramp', name: 'Ramp'}
+      - {slug: 'linear', name: 'Linear'}
+      - {slug: 'cohere', name: 'Cohere'}
+      - {slug: 'modal', name: 'Modal'}
+      - {slug: 'motherduck', name: 'MotherDuck'}
+      - {slug: 'supabase', name: 'Supabase'}
+      - {slug: 'posthog', name: 'PostHog'}
+      - {slug: 'hex', name: 'Hex'}
+      - {slug: 'resend', name: 'Resend'}
+      - {slug: 'replit', name: 'Replit'}
+      - {slug: 'vanta', name: 'Vanta'}
+      - {slug: 'kraken.com', name: 'Kraken'}
+      - {slug: 'watershed', name: 'Watershed'}
+      - {slug: 'perplexity', name: 'Perplexity'}
+      - {slug: 'saronic', name: 'Saronic'}
+      - {slug: 'confluent', name: 'Confluent'}
+      - {slug: 'zapier', name: 'Zapier'}
+      - {slug: 'ashby', name: 'Ashby'}
+      - {slug: 'plaid', name: 'Plaid'}
+      - {slug: 'loom', name: 'Loom'}
+      - {slug: 'harvey', name: 'Harvey'}
+      - {slug: 'sierra', name: 'Sierra'}
+      - {slug: 'elevenlabs', name: 'ElevenLabs'}
+      - {slug: 'langchain', name: 'LangChain'}
+      - {slug: 'baseten', name: 'Baseten'}
+      - {slug: 'runpod', name: 'RunPod'}
+      - {slug: 'pydantic', name: 'Pydantic'}
+      - {slug: 'clickhouse', name: 'ClickHouse'}
+      - {slug: 'neon', name: 'Neon'}
+      - {slug: 'render', name: 'Render'}
+      - {slug: 'railway', name: 'Railway'}
+      - {slug: 'benchling', name: 'Benchling'}
+      - {slug: 'crusoe', name: 'Crusoe'}
+      - {slug: 'lambda', name: 'Lambda'}
+      - {slug: 'drata', name: 'Drata'}
+      - {slug: 'temporal', name: 'Temporal'}
+      - {slug: 'mercury', name: 'Mercury'}
+      - {slug: 'cognition', name: 'Cognition'}
+      - {slug: 'physicalintelligence', name: 'Physical Intelligence'}
 
 # Storage paths (relative to repo root)
 storage:

@@ -61,8 +61,8 @@
     <section class="card picks-card" aria-label="Top 10 Picks">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Top 10 Picks — New-Grad &amp; Early-Career (Max 1 per Company · Risk ≤ 35)</h2>
-          <p class="card-subtitle">Excludes Senior/Staff/Principal, PhD/Internships, and Sales Engineers by default</p>
+          <h2 class="card-title">Top 10 Picks — Nationwide US New-Grad &amp; Early-Career (Max 1 per Company · Risk ≤ 35)</h2>
+          <p class="card-subtitle">Prioritizes Entry/New Grad &gt; Mid, $100k+ disclosed salary bonus, lowest ghost risk, and freshness</p>
         </div>
         <div class="picks-controls">
           <div class="segmented" role="group" aria-label="Top 10 role scope">
@@ -170,11 +170,27 @@
         <div class="filter-group">
           <span class="filter-label">Location</span>
           <select id="loc-filter" class="select" aria-label="Filter by location">
-            <option value="ALL">All Locations</option>
-            <option value="San Antonio, TX">San Antonio, TX</option>
+            <option value="ALL">All US</option>
+            <option value="Remote">Remote US</option>
+            <option value="RELOC_100K">Relocation ($100k+ US)</option>
             <option value="Texas">Texas</option>
-            <option value="Remote">Remote</option>
+            <option value="San Antonio, TX">San Antonio, TX</option>
           </select>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Min Salary</span>
+          <select id="salary-filter" class="select" aria-label="Minimum disclosed salary">
+            <option value="0">Any</option>
+            <option value="80000">$80k+</option>
+            <option value="100000">$100k+</option>
+            <option value="120000">$120k+</option>
+            <option value="150000">$150k+</option>
+          </select>
+          <label class="toggle-pill" title="Keep postings without a disclosed salary band when filtering by minimum salary">
+            <input id="include-undisclosed-salary" type="checkbox" checked />
+            <span>Include undisclosed</span>
+          </label>
         </div>
 
         <div class="filter-group">
@@ -225,6 +241,7 @@
           <tbody id="job-tbody"></tbody>
         </table>
       </div>
+      <div id="pagination-bar" class="pagination-bar"></div>
     </section>
 
     <footer>

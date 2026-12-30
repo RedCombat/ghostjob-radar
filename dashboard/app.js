@@ -20,11 +20,15 @@
     "a/b": "a/b testing",
   };
 
+  const PAGE_SIZE = 100;
+
   const state = {
     data: null,
     role: "ALL",
     level: "ALL",
     location: "ALL",
+    minSalary: 0,
+    includeUndisclosedSalary: true,
     statusFilter: "ACTIVE", // "ACTIVE" | "saved" | "applied" | "hidden" | "ALL"
     maxScore: 100,
     search: "",
@@ -32,6 +36,7 @@
     mySkills: [],         // normalized user skill labels
     sortBy: "ghost_score",
     sortDir: "desc",
+    visibleLimit: PAGE_SIZE,
     expandedUid: null,
     skillMetric: "count", // "count" | "pct"
     picksScope: "all",    // "all" (All CS Roles) | "data" (DA/DE/DS/AE)
@@ -228,8 +233,29 @@
     const list = (state.data?.jobs || []).filter((job) => {
       if (state.role !== "ALL" && job.role_family !== state.role) return false;
       if (state.level !== "ALL" && (job.experience_level || "Mid") !== state.level) return false;
-      if (state.location !== "ALL" && job.location_bucket !== state.location) return false;
       if (job.ghost_score > state.maxScore) return false;
+
+      const salMax = job.annual_salary_max ?? job.annual_salary_mid;
+      const hasSal = salMax !== null && salMax !== undefined && Number(salMax) > 0;
+
+      if (state.location === "RELOC_100K") {
+        if (job.location_bucket !== "US Relocation") return false;
+        if (hasSal) {
+          if (Number(salMax) < 100000) return false;
+        } else if (!state.includeUndisclosedSalary) {
+          return false;
+        }
+      } else if (state.location !== "ALL" && job.location_bucket !== state.location) {
+        return false;
+      }
+
+      if (state.minSalary > 0) {
+        if (hasSal) {
+          if (Number(salMax) < state.minSalary) return false;
+        } else if (!state.includeUndisclosedSalary) {
+          return false;
+        }
+      }
 
       const st = getJobStatus(job);
       if (state.statusFilter === "ACTIVE" && st === "hidden") return false;
@@ -310,12 +336,14 @@
     const parts = [];
     if (state.role !== "ALL") parts.push(state.role === "CS" ? "CS/SWE" : state.role);
     if (state.level !== "ALL") parts.push(state.level);
-    if (state.location !== "ALL") parts.push(state.location);
+    if (state.location === "RELOC_100K") parts.push("Reloc $100k+");
+    else if (state.location !== "ALL") parts.push(state.location);
+    if (state.minSalary > 0) parts.push(`≥$${Math.round(state.minSalary / 1000)}k`);
     if (state.maxScore < 100) parts.push(`≤${state.maxScore}`);
     if (state.statusFilter === "saved") parts.push("Saved");
     if (state.statusFilter === "applied") parts.push("Applied");
     if (state.statusFilter === "hidden") parts.push("Hidden");
-    return parts.length ? parts.join(" · ") : "All active roles";
+    return parts.length ? parts.join(" · ") : "All US roles";
   }
 
   function renderStatusSummary() {
@@ -544,13 +572,18 @@
   }
 
   function locationHighlightTag(job) {
+    const tags = [];
     if (job.location_bucket === "San Antonio, TX") {
-      return '<span class="tag-satx">&#9733; San Antonio</span>';
+      tags.push('<span class="tag-satx">&#9733; San Antonio</span>');
+    } else if (job.location_bucket === "Remote") {
+      tags.push('<span class="tag-remote">Remote US</span>');
+    } else if (job.location_bucket === "US Relocation") {
+      tags.push('<span class="tag-reloc">US Reloc</span>');
     }
-    if (job.location_bucket === "Remote") {
-      return '<span class="tag-remote">Remote US</span>';
+    if (job.is_100k_plus) {
+      tags.push('<span class="tag-100k">$100k+</span>');
     }
-    return "";
+    return tags.join(" ");
   }
 
   function levelTag(level) {
@@ -560,7 +593,7 @@
   }
 
   function getTopPicks() {
-    const locRank = { "San Antonio, TX": 0, Remote: 1, Texas: 2, Other: 3 };
+    const locRank = { "San Antonio, TX": 0, Remote: 1, "US Relocation": 2, Texas: 3, Other: 4 };
     const expRank = { "Entry / New Grad": 0, Mid: 1, Senior: 2 };
 
     const candidates = (state.data?.jobs || []).filter((job) => {
@@ -583,12 +616,18 @@
       const eb = expRank[b.experience_level || "Mid"] ?? 2;
       if (ea !== eb) return ea - eb;
 
-      const la = locRank[a.location_bucket] ?? 3;
-      const lb = locRank[b.location_bucket] ?? 3;
-      if (la !== lb) return la - lb;
+      const pa = a.is_100k_plus ? 0 : 1;
+      const pb = b.is_100k_plus ? 0 : 1;
+      if (pa !== pb) return pa - pb;
 
       if (a.ghost_score !== b.ghost_score) return a.ghost_score - b.ghost_score;
-      return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
+      if ((Number(a.days_open) || 0) !== (Number(b.days_open) || 0)) {
+        return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
+      }
+
+      const la = locRank[a.location_bucket] ?? 4;
+      const lb = locRank[b.location_bucket] ?? 4;
+      return la - lb;
     });
 
     const picked = [];
@@ -708,17 +747,48 @@
     URL.revokeObjectURL(url);
   }
 
+  function renderPagination(totalFiltered, shownCount) {
+    const bar = el("pagination-bar");
+    if (!bar) return;
+    if (totalFiltered === 0) {
+      bar.innerHTML = "";
+      return;
+    }
+    if (shownCount >= totalFiltered) {
+      bar.innerHTML = `<span>Showing all <strong>${totalFiltered.toLocaleString("en-US")}</strong> matching postings</span>`;
+      return;
+    }
+    const remaining = totalFiltered - shownCount;
+    bar.innerHTML = `
+      <span>Showing <strong>${shownCount.toLocaleString("en-US")}</strong> of <strong>${totalFiltered.toLocaleString("en-US")}</strong> matching postings</span>
+      <div class="header-actions">
+        <button id="load-more-btn" class="btn-load-more" type="button">Load More (+${Math.min(PAGE_SIZE, remaining)})</button>
+        <button id="show-all-btn" class="btn-reset" type="button">Show All (${totalFiltered.toLocaleString("en-US")})</button>
+      </div>
+    `;
+    el("load-more-btn").addEventListener("click", () => {
+      state.visibleLimit += PAGE_SIZE;
+      renderJobTable(getFilteredJobs());
+    });
+    el("show-all-btn").addEventListener("click", () => {
+      state.visibleLimit = totalFiltered;
+      renderJobTable(getFilteredJobs());
+    });
+  }
+
   function renderJobTable(filtered) {
     const tbody = el("job-tbody");
-    el("table-count").textContent = `${filtered.length} posting${filtered.length === 1 ? "" : "s"}`;
+    el("table-count").textContent = `${filtered.length.toLocaleString("en-US")} posting${filtered.length === 1 ? "" : "s"}`;
 
     if (!filtered.length) {
       tbody.innerHTML =
         '<tr><td colspan="6" class="empty-state">No postings match your current filters.</td></tr>';
+      renderPagination(0, 0);
       return;
     }
 
-    const rowsHtml = filtered
+    const visibleSlice = filtered.slice(0, state.visibleLimit);
+    const rowsHtml = visibleSlice
       .map((job) => {
         const isExpanded = state.expandedUid === job.job_uid;
         const repostTag =
@@ -866,6 +936,8 @@
         renderJobTable(getFilteredJobs());
       });
     });
+
+    renderPagination(filtered.length, visibleSlice.length);
   }
 
   function renderAll() {
@@ -882,6 +954,7 @@
         document.querySelectorAll(".role-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         state.role = btn.dataset.role;
+        state.visibleLimit = PAGE_SIZE;
         state.expandedUid = null;
         renderAll();
       });
@@ -889,18 +962,35 @@
 
     el("level-filter").addEventListener("change", (e) => {
       state.level = e.target.value;
+      state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
       renderAll();
     });
 
     el("loc-filter").addEventListener("change", (e) => {
       state.location = e.target.value;
+      state.visibleLimit = PAGE_SIZE;
+      state.expandedUid = null;
+      renderAll();
+    });
+
+    el("salary-filter").addEventListener("change", (e) => {
+      state.minSalary = Number(e.target.value) || 0;
+      state.visibleLimit = PAGE_SIZE;
+      state.expandedUid = null;
+      renderAll();
+    });
+
+    el("include-undisclosed-salary").addEventListener("change", (e) => {
+      state.includeUndisclosedSalary = Boolean(e.target.checked);
+      state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
       renderAll();
     });
 
     el("status-filter").addEventListener("change", (e) => {
       state.statusFilter = e.target.value;
+      state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
       renderAll();
     });
@@ -909,12 +999,14 @@
 
     el("score-filter").addEventListener("input", (e) => {
       state.maxScore = Number(e.target.value);
+      state.visibleLimit = PAGE_SIZE;
       el("score-val").textContent = state.maxScore;
       renderAll();
     });
 
     el("search-input").addEventListener("input", (e) => {
       state.search = e.target.value;
+      state.visibleLimit = PAGE_SIZE;
       renderAll();
     });
 
@@ -938,17 +1030,22 @@
       state.role = "ALL";
       state.level = "ALL";
       state.location = "ALL";
+      state.minSalary = 0;
+      state.includeUndisclosedSalary = true;
       state.statusFilter = "ACTIVE";
       state.maxScore = 100;
       state.search = "";
       state.sortBy = "ghost_score";
       state.sortDir = "desc";
+      state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
       document.querySelectorAll(".role-btn").forEach((b) => {
         b.classList.toggle("active", b.dataset.role === "ALL");
       });
       el("level-filter").value = "ALL";
       el("loc-filter").value = "ALL";
+      el("salary-filter").value = "0";
+      el("include-undisclosed-salary").checked = true;
       el("status-filter").value = "ACTIVE";
       el("sort-select").value = "ghost_score:desc";
       el("score-filter").value = "100";

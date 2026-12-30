@@ -43,12 +43,20 @@ def test_location_toggles_match_satx_texas_and_remote_us():
     jf = JobFilter(_load_cfg())
     assert jf.matches_location("San Antonio, TX", False) is True
     assert jf.matches_location("Austin, TX", False) is True
+    assert jf.matches_location("San Francisco, CA", False) is True
+    assert jf.matches_location("New York, NY", False) is True
+    assert jf.matches_location("Seattle, Washington", False) is True
     assert jf.matches_location("Remote (US)", True) is True
     assert jf.matches_location("USA", True) is True
     assert jf.matches_location("Berlin, Germany", False) is False
+    assert jf.matches_location("London, United Kingdom", False) is False
+    assert jf.matches_location("Toronto, Canada", False) is False
+    assert jf.matches_location("Bengaluru, India", False) is False
 
     assert jf.match_location_bucket("San Antonio, TX", False) == "San Antonio, TX"
     assert jf.match_location_bucket("Dallas, TX", False) == "Texas"
+    assert jf.match_location_bucket("San Francisco, CA", False) == "US Relocation"
+    assert jf.match_location_bucket("New York, NY", False) == "US Relocation"
     assert jf.match_location_bucket("Remote US", True) == "Remote"
 
 
@@ -213,8 +221,9 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     assert all("PhD Intern" not in p["title"] for p in picks)
     assert all("Sales Engineer" not in p["title"] for p in picks)
     assert all(p["ghost_score"] <= 35 for p in picks)
-    assert picks[0]["company"] == "Ramp"  # Entry/New Grad ranked ahead of Mid
-    assert picks[1]["location_bucket"] == "San Antonio, TX"  # SA ranked ahead of Remote for Mid
+    # Entry/New Grad ranked ahead of Mid; among Mid roles with equal $0/$100k status, SA precedes Remote
+    assert picks[0]["company"] == "Ramp"
+    assert picks[1]["location_bucket"] == "San Antonio, TX"
     assert "company_stats" in payload
     assert payload["company_stats"]["Reddit"]["total_open"] == 2
 

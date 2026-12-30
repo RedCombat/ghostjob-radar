@@ -59,6 +59,16 @@ def _print_run_digest(
         for skipped in report.sources_skipped:
             print(f"    - {skipped}")
 
+    if source_stats:
+        skipped_lines = [st for st in source_stats if st.get("skipped_boards")]
+        if skipped_lines:
+            print("\n  Skipped ATS Boards (404/429/timeout):")
+            for st in skipped_lines:
+                sample = ", ".join(st["skipped_boards"][:18])
+                extra = len(st["skipped_boards"]) - 18
+                suffix = f" (+{extra} more)" if extra > 0 else ""
+                print(f"    {st['source']}: {sample}{suffix}")
+
     kpis = payload.get("kpis", {})
     locs = payload.get("breakdowns", {}).get("locations", {})
     print(
@@ -68,7 +78,12 @@ def _print_run_digest(
     )
     print(
         f"  Location Split:   San Antonio: {locs.get('San Antonio, TX', 0)} | "
-        f"Texas: {locs.get('Texas', 0)} | Remote: {locs.get('Remote', 0)}"
+        f"Texas: {locs.get('Texas', 0)} | Remote: {locs.get('Remote', 0)} | "
+        f"US Reloc: {locs.get('US Relocation', 0)}"
+    )
+    print(
+        f"  Salary $100k+:    {kpis.get('count_100k_plus', 0)} roles "
+        f"({kpis.get('disclosed_salary_count', 0)} total disclosed)"
     )
     print(
         f"  Fresh (<14d Low): {kpis.get('fresh_low_risk_pct', 0)}% "
@@ -215,6 +230,7 @@ def run_pipeline(
                     "matched": matched_here,
                     "invalid": total_invalid,
                     "note": note,
+                    "skipped_boards": list(skipped_boards) if isinstance(skipped_boards, list) else [],
                 }
             )
 

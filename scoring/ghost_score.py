@@ -293,51 +293,75 @@ def detect_near_duplicates(
     except ValueError:
         return {}
 
-    sim_matrix = cosine_similarity(matrix)
     matches: dict[str, dict[str, Any]] = {}
 
-    for i, job in enumerate(candidates):
-        uid_i = job["job_uid"]
-        company_i = (job.get("company") or "").strip().lower()
-        hash_i = job.get("description_hash")
-        title_i = job.get("title") or ""
+    # Compute similarities per-company (fast and memory-safe even at 5,000+ postings).
+    by_company: dict[str, list[int]] = {}
+    for idx, job in enumerate(candidates):
+        co = (job.get("company") or "").strip().lower()
+        by_company.setdefault(co, []).append(idx)
 
-        best: dict[str, Any] | None = None
-        for j, other in enumerate(candidates):
-            if i == j:
-                continue
-            uid_j = other["job_uid"]
-            company_j = (other.get("company") or "").strip().lower()
-            same_company = company_i == company_j
-            exact_hash = bool(hash_i and hash_i == other.get("description_hash"))
-
-            # For same-company near-dups (non-exact hash), require close title match to avoid
-            # flagging sibling roles like "SWE - Android" vs "SWE - iOS".
-            if same_company and not exact_hash:
-                if not _titles_match_closely(title_i, other.get("title") or ""):
+    for co, idxs in by_company.items():
+        if len(idxs) < 2:
+            continue
+        sub_sim = cosine_similarity(matrix[idxs])
+        for a_pos, i in enumerate(idxs):
+            job = candidates[i]
+            uid_i = job["job_uid"]
+            hash_i = job.get("description_hash")
+            title_i = job.get("title") or ""
+            best: dict[str, Any] | None = None
+            for b_pos, j in enumerate(idxs):
+                if a_pos == b_pos:
                     continue
+                other = candidates[j]
+                exact_hash = bool(hash_i and hash_i == other.get("description_hash"))
+                if not exact_hash and not _titles_match_closely(title_i, other.get("title") or ""):
+                    continue
+                sim = float(sub_sim[a_pos, b_pos])
+                if sim < same_company_threshold:
+                    continue
+                candidate_info = {
+                    "similarity": round(sim, 3),
+                    "matched_uid": other["job_uid"],
+                    "matched_company": other.get("company", ""),
+                    "same_company": True,
+                    "exact_hash_match": exact_hash,
+                }
+                if best is None or sim > best["similarity"]:
+                    best = candidate_info
+            if best is not None:
+                matches[uid_i] = best
 
-            threshold = same_company_threshold if same_company else cross_company_threshold
-            sim = float(sim_matrix[i, j])
-            if sim < threshold:
+    # Light cross-company check only for small batches (<= 400) to avoid giant dense matrices.
+    if len(candidates) <= 400:
+        full_sim = cosine_similarity(matrix)
+        for i, job in enumerate(candidates):
+            uid_i = job["job_uid"]
+            if uid_i in matches:
                 continue
-
-            candidate_info = {
-                "similarity": round(sim, 3),
-                "matched_uid": uid_j,
-                "matched_company": other.get("company", ""),
-                "same_company": same_company,
-                "exact_hash_match": exact_hash,
-            }
-            if best is None:
-                best = candidate_info
-            elif candidate_info["same_company"] and not best["same_company"]:
-                best = candidate_info
-            elif candidate_info["same_company"] == best["same_company"] and sim > best["similarity"]:
-                best = candidate_info
-
-        if best is not None:
-            matches[uid_i] = best
+            co_i = (job.get("company") or "").strip().lower()
+            hash_i = job.get("description_hash")
+            best = None
+            for j, other in enumerate(candidates):
+                if i == j:
+                    continue
+                if co_i == (other.get("company") or "").strip().lower():
+                    continue
+                sim = float(full_sim[i, j])
+                if sim < cross_company_threshold:
+                    continue
+                candidate_info = {
+                    "similarity": round(sim, 3),
+                    "matched_uid": other["job_uid"],
+                    "matched_company": other.get("company", ""),
+                    "same_company": False,
+                    "exact_hash_match": bool(hash_i and hash_i == other.get("description_hash")),
+                }
+                if best is None or sim > best["similarity"]:
+                    best = candidate_info
+            if best is not None:
+                matches[uid_i] = best
 
     return matches
 

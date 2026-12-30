@@ -33,10 +33,14 @@ class USAJobsConnector(BaseConnector):
 
     def fetch(self) -> list[dict[str, Any]]:
         url = self.config.get("url", "https://data.usajobs.gov/api/search")
-        keywords = self.config.get("keywords", ["data analyst", "data engineer", "data scientist"])
-        locations = self.config.get("locations", [None, "San Antonio, Texas"])
+        keywords = self.config.get(
+            "keywords",
+            ["data scientist", "data engineer", "data analyst", "computer scientist"],
+        )
+        job_categories = self.config.get("job_category_codes", ["1560", "1550", "2210"])
+        locations = self.config.get("locations", [None])
         remote_indicator = self.config.get("include_remote_search", True)
-        per_page = int(self.config.get("results_per_page", 25))
+        per_page = int(self.config.get("results_per_page", 50))
         # Credentials are read directly from environment and never logged.
         headers = {
             "Host": "data.usajobs.gov",
@@ -56,6 +60,9 @@ class USAJobsConnector(BaseConnector):
                 queries.append(params)
             if remote_indicator:
                 queries.append({"Keyword": keyword, "RemoteIndicator": "True", "ResultsPerPage": per_page})
+        # Also query federal occupational series codes nationwide (1560 DS, 1550 CS, 2210 IT)
+        for code in job_categories:
+            queries.append({"JobCategoryCode": str(code), "ResultsPerPage": per_page})
 
         for params in queries:
             try:
