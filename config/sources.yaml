@@ -1,0 +1,176 @@
+# ghostjob-radar configuration
+
+project:
+  name: ghostjob-radar
+  version: 0.1.0
+  timezone: America/Chicago
+
+# Role family filters (applied to job titles during ingestion/normalization)
+roles:
+  include_families:
+    - DA  # Data Analyst
+    - DE  # Data Engineer
+    - DS  # Data Scientist
+    - AE  # Analytics Engineer
+  patterns:
+    AE:
+      - '\banalytics\s+engineer\b'
+      - '\bdata\s+analytics\s+engineer\b'
+      - '\bbi\s+engineer\b'
+      - '\bbusiness\s+intelligence\s+engineer\b'
+    DE:
+      - '\bdata\s+engineer\b'
+      - '\bdata\s+platform\s+engineer\b'
+      - '\bdata\s+infrastructure\s+engineer\b'
+      - '\betl\s+(?:developer|engineer)\b'
+      - '\bml\s+data\s+engineer\b'
+      - '\bbig\s+data\s+engineer\b'
+      - '\bdata\s+pipeline\s+engineer\b'
+      - '\bdatabase\s+engineer\b'
+    DS:
+      - '\bdata\s+scientist\b'
+      - '\bapplied\s+scientist\b'
+      - '\bdecision\s+scientist\b'
+      - '\bmachine\s+learning\s+scientist\b'
+      - '\bresearch\s+scientist\b.*\b(?:data|ml|ai)\b'
+      - '\bquantitative\s+analyst\b'
+    DA:
+      - '\bdata\s+analyst\b'
+      - '\bbusiness\s+intelligence\s+analyst\b'
+      - '\bbi\s+analyst\b'
+      - '\bproduct\s+analyst\b'
+      - '\bmarketing\s+analyst\b'
+      - '\boperations\s+analyst\b'
+      - '\bfinancial\s+data\s+analyst\b'
+      - '\breporting\s+analyst\b'
+      - '\binsights\s+analyst\b'
+      - '\bsql\s+analyst\b'
+  exclude_title_keywords:
+    - '\baccount\s+executive\b'
+    - '\bsales\s+representative\b'
+    - '\brecruiter\b'
+    - '\bdata\s+entry\b'
+    - '\bdata\s+center\s+technician\b'
+
+# Location filter toggles (when enabled=false, all locations pass through)
+locations:
+  enabled: true
+  allow_all_if_empty: true
+  toggles:
+    san_antonio_tx:
+      enabled: true
+      patterns:
+        - 'san antonio'
+        - '\bsatx\b'
+    texas:
+      enabled: true
+      patterns:
+        - '\btexas\b'
+        - ',\s*tx\b'
+        - '\baustin\b'
+        - '\bdallas\b'
+        - '\bhouston\b'
+        - '\bfort worth\b'
+        - '\bplano\b'
+    remote_us:
+      enabled: true
+      patterns:
+        - 'remote.*(?:usa|u\.s\.|united states|\bus\b)'
+        - '(?:usa|u\.s\.|united states|\bus\b).*remote'
+        - 'anywhere in the us'
+        - '^remote$'
+        - 'remote\s*\(us\)'
+        - 'worldwide'
+        - 'work from home'
+
+# Public, legal API/ATS sources (no HTML scraping)
+sources:
+  remotive:
+    enabled: true
+    url: 'https://remotive.com/api/remote-jobs'
+    params:
+      category: 'data'
+    timeout_seconds: 20
+
+  arbeitnow:
+    enabled: true
+    url: 'https://www.arbeitnow.com/api/job-board-api'
+    max_pages: 2
+    timeout_seconds: 20
+
+  usajobs:
+    enabled: true
+    url: 'https://data.usajobs.gov/api/search'
+    keywords:
+      - 'data analyst'
+      - 'data engineer'
+      - 'data scientist'
+    results_per_page: 25
+    timeout_seconds: 20
+    # Requires USAJOBS_API_KEY and USAJOBS_USER_AGENT in .env; gracefully skipped if unset.
+
+  greenhouse:
+    enabled: true
+    timeout_seconds: 20
+    boards:
+      - slug: 'stripe'
+        name: 'Stripe'
+      - slug: 'databricks'
+        name: 'Databricks'
+      - slug: 'dbt'
+        name: 'dbt Labs'
+      - slug: 'airbnb'
+        name: 'Airbnb'
+      - slug: 'cloudflare'
+        name: 'Cloudflare'
+
+  lever:
+    enabled: true
+    timeout_seconds: 20
+    boards:
+      - slug: 'palantir'
+        name: 'Palantir'
+      - slug: 'plaid'
+        name: 'Plaid'
+      - slug: 'netlify'
+        name: 'Netlify'
+
+# Storage paths (relative to repo root)
+storage:
+  raw_dir: 'data/raw'
+  duckdb_path: 'data/ghostjob.duckdb'
+  dashboard_json: 'dashboard/data.json'
+  dashboard_js: 'dashboard/data.js'
+
+# Ghost & Scam Risk Scoring parameters
+scoring:
+  age_thresholds:
+    stale_days: 30
+    very_stale_days: 60
+    chronic_days: 90
+  repost:
+    tfidf_same_company_threshold: 0.85
+    tfidf_cross_company_threshold: 0.92
+    max_features: 2500
+  weights:
+    age_stale: 18
+    age_very_stale: 28
+    age_chronic: 35
+    exact_repost_per_count: 18
+    exact_repost_cap: 36
+    near_dup_same_company: 20
+    near_dup_cross_company: 14
+    missing_salary: 12
+    wide_salary_band: 10
+    vague_text_high: 16
+    vague_text_medium: 8
+    short_description: 10
+    entry_level_trap: 18
+    free_email_domain: 22
+    suspicious_tld: 25
+    domain_mismatch: 16
+    messaging_app_red_flag: 20
+  tiers:
+    low_max: 24
+    moderate_max: 49
+    elevated_max: 74

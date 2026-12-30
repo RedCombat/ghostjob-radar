@@ -1,0 +1,120 @@
+"""Unit tests for role classifier, location toggles, and connector parsing/graceful skips."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from pipeline.connectors.base import compute_annual_salary_mid, parse_salary_text, strip_html
+from pipeline.connectors.greenhouse import GreenhouseConnector
+from pipeline.connectors.lever import LeverConnector
+from pipeline.connectors.remotive import RemotiveConnector
+from pipeline.connectors.usajobs import USAJobsConnector
+from pipeline.filters import JobFilter
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_cfg() -> dict:
+    return yaml.safe_load((REPO_ROOT / "config" / "sources.yaml").read_text(encoding="utf-8"))
+
+
+def test_role_classifier_maps_target_families_and_excludes_noise():
+    jf = JobFilter(_load_cfg())
+    assert jf.classify_role("Senior Data Engineer") == "DE"
+    assert jf.classify_role("Data Scientist, Pricing") == "DS"
+    assert jf.classify_role("Product Analyst") == "DA"
+    assert jf.classify_role("Business Intelligence Analyst") == "DA"
+    assert jf.classify_role("Analytics Engineer") == "AE"
+    assert jf.classify_role("Data Entry Clerk") is None
+    assert jf.classify_role("Enterprise Account Executive") is None
+
+
+def test_location_toggles_match_satx_texas_and_remote_us():
+    jf = JobFilter(_load_cfg())
+    assert jf.matches_location("San Antonio, TX", False) is True
+    assert jf.matches_location("Austin, TX", False) is True
+    assert jf.matches_location("Remote (US)", True) is True
+    assert jf.matches_location("USA", True) is True
+    assert jf.matches_location("Berlin, Germany", False) is False
+
+    assert jf.match_location_bucket("San Antonio, TX", False) == "San Antonio, TX"
+    assert jf.match_location_bucket("Dallas, TX", False) == "Texas"
+    assert jf.match_location_bucket("Remote US", True) == "Remote"
+
+
+def test_salary_parsing_and_annualization():
+    smin, smax, curr, period = parse_salary_text("Salary range: $110k - $140k per year")
+    assert (smin, smax, curr, period) == (110000.0, 140000.0, "USD", "year")
+    assert compute_annual_salary_mid(50.0, 60.0, "hour") == 114400.0
+
+
+def test_strip_html_cleans_tags_and_entities():
+    cleaned = strip_html("<p>SQL &amp; Python</p><script>bad()</script><li>dbt</li>")
+    assert "SQL & Python" in cleaned
+    assert "dbt" in cleaned
+    assert "bad()" not in cleaned
+
+
+def test_usajobs_skips_gracefully_without_env_keys(monkeypatch):
+    monkeypatch.delenv("USAJOBS_API_KEY", raising=False)
+    monkeypatch.delenv("USAJOBS_USER_AGENT", raising=False)
+    conn = USAJobsConnector({"enabled": True})
+    available, reason = conn.is_available()
+    assert available is False
+    assert "not set" in reason.lower()
+
+
+def test_remotive_greenhouse_lever_normalize_sample_items():
+    rm = RemotiveConnector({"enabled": True})
+    norm_rm = rm.normalize_item(
+        {
+            "id": 42,
+            "url": "https://remotive.com/remote-jobs/data/42",
+            "title": "Data Analyst",
+            "company_name": "TestCo",
+            "candidate_required_location": "USA",
+            "salary": "$90,000 - $115,000",
+            "description": "<p>SQL, Tableau, Python</p>",
+            "publication_date": "2026-12-20T12:00:00",
+        }
+    )
+    assert norm_rm is not None
+    assert norm_rm["is_remote"] is True
+    assert norm_rm["salary_min"] == 90000.0
+
+    gh = GreenhouseConnector({"enabled": True})
+    norm_gh = gh.normalize_item(
+        {
+            "id": 77,
+            "_board_slug": "stripe",
+            "_board_name": "Stripe",
+            "absolute_url": "https://boards.greenhouse.io/stripe/jobs/77",
+            "title": "Data Engineer",
+            "location": {"name": "Remote - US"},
+            "content": "<p>dbt and Snowflake. $150k - $180k</p>",
+            "updated_at": "2026-12-19T00:00:00Z",
+        }
+    )
+    assert norm_gh is not None
+    assert norm_gh["company"] == "Stripe"
+    assert norm_gh["salary_max"] == 180000.0
+
+    lv = LeverConnector({"enabled": True})
+    norm_lv = lv.normalize_item(
+        {
+            "id": "abc",
+            "_board_slug": "plaid",
+            "_board_name": "Plaid",
+            "hostedUrl": "https://jobs.lever.co/plaid/abc",
+            "text": "Data Scientist",
+            "workplaceType": "remote",
+            "categories": {"location": "San Francisco, CA"},
+            "descriptionPlain": "Python, PyTorch, SQL",
+            "createdAt": 1766000000000,
+        }
+    )
+    assert norm_lv is not None
+    assert norm_lv["is_remote"] is True
+    assert norm_lv["posted_at"] is not None

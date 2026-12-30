@@ -1,0 +1,544 @@
+(() => {
+  "use strict";
+
+  const state = {
+    data: null,
+    role: "ALL",
+    location: "ALL",
+    maxScore: 100,
+    search: "",
+    sortBy: "ghost_score",
+    sortDir: "desc",
+    expandedUid: null,
+    skillMetric: "count", // "count" | "pct"
+  };
+
+  const ROLE_COLORS = {
+    DA: "#38bdf8",
+    DE: "#34d399",
+    DS: "#a78bfa",
+  };
+
+  const TIER_META = [
+    { key: "Low", label: "Low (0–24)", color: "#22c55e" },
+    { key: "Moderate", label: "Moderate", color: "#f59e0b" },
+    { key: "Elevated", label: "Elevated", color: "#f97316" },
+    { key: "High", label: "High (75+)", color: "#ef4444" },
+  ];
+
+  const el = (id) => document.getElementById(id);
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+  function formatMoney(val) {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) return "—";
+    return "$" + Math.round(Number(val)).toLocaleString("en-US");
+  }
+
+  function formatSalaryRange(job) {
+    const min = job.salary_min;
+    const max = job.salary_max;
+    if (min == null && max == null) return '<span class="dim">Not listed</span>';
+    const fmt = (v) => {
+      const n = Number(v);
+      return job.salary_period === "hour"
+        ? `$${Math.round(n)}/hr`
+        : `$${Math.round(n / 1000)}k`;
+    };
+    if (min != null && max != null) return `${fmt(min)}–${fmt(max)}`;
+    return fmt(min ?? max);
+  }
+
+  function median(nums) {
+    if (!nums.length) return null;
+    const sorted = [...nums].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 !== 0
+      ? sorted[mid]
+      : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  function scoreColor(score) {
+    if (score <= 24) return "#22c55e";
+    if (score <= 49) return "#f59e0b";
+    if (score <= 74) return "#f97316";
+    return "#ef4444";
+  }
+
+  function formatShortDate(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  async function loadData() {
+    if (window.GHOSTJOB_DATA) {
+      return window.GHOSTJOB_DATA;
+    }
+    const resp = await fetch("./data.json", { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return resp.json();
+  }
+
+  function getFilteredJobs() {
+    const q = state.search.trim().toLowerCase();
+    const list = (state.data?.jobs || []).filter((job) => {
+      if (state.role !== "ALL" && job.role_family !== state.role) return false;
+      if (state.location !== "ALL" && job.location_bucket !== state.location) return false;
+      if (job.ghost_score > state.maxScore) return false;
+      if (q) {
+        const hay = [
+          job.title,
+          job.company,
+          job.location,
+          job.source,
+          ...(job.skills || []),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const dir = state.sortDir === "asc" ? 1 : -1;
+    list.sort((a, b) => {
+      const k = state.sortBy;
+      let va = a[k];
+      let vb = b[k];
+      if (k === "annual_salary_mid") {
+        va = va ?? -1;
+        vb = vb ?? -1;
+      }
+      if (typeof va === "string" || typeof vb === "string") {
+        return String(va ?? "").localeCompare(String(vb ?? "")) * dir;
+      }
+      return ((Number(va) || 0) - (Number(vb) || 0)) * dir;
+    });
+    return list;
+  }
+
+  function renderHeader() {
+    const mode = (state.data.mode || "demo").toLowerCase();
+    const badge = el("mode-badge");
+    badge.className = `pill ${mode === "live" ? "pill-live" : "pill-demo"}`;
+    badge.innerHTML = `<span class="dot"></span>${mode === "live" ? "Live Feed" : "Demo Seed"}`;
+    el("updated-at").textContent = `Updated ${formatShortDate(state.data.generated_at)}`;
+  }
+
+  function renderKPIs(filtered) {
+    const allCount = state.data.jobs.length;
+    const count = filtered.length;
+    const freshLow = filtered.filter((j) => j.days_open < 14 && j.ghost_score <= 24).length;
+    const freshPct = count ? ((freshLow / count) * 100).toFixed(1) : "0.0";
+    const avgScore = count
+      ? (filtered.reduce((s, j) => s + Number(j.ghost_score || 0), 0) / count).toFixed(1)
+      : "0.0";
+    const salaries = filtered
+      .map((j) => j.annual_salary_mid)
+      .filter((v) => v !== null && v !== undefined && v > 0);
+    const medSal = median(salaries);
+
+    el("kpi-total").textContent = count;
+    el("kpi-total-sub").textContent =
+      count === allCount ? "Across all active sources" : `Filtered from ${allCount} active roles`;
+
+    el("kpi-fresh").textContent = `${freshPct}%`;
+    el("kpi-fresh-sub").textContent = `${freshLow} of ${count} postings (<14d & low risk)`;
+    el("kpi-fresh-bar").style.width = `${Math.min(100, Number(freshPct))}%`;
+
+    el("kpi-score").textContent = avgScore;
+    el("kpi-score-sub").textContent =
+      Number(avgScore) <= 24
+        ? "Healthy market signal"
+        : Number(avgScore) <= 49
+        ? "Moderate ambiguity / aging"
+        : "Elevated ghost risk";
+    const scoreBar = el("kpi-score-bar");
+    scoreBar.style.width = `${Math.min(100, Number(avgScore))}%`;
+    scoreBar.style.background = scoreColor(Number(avgScore));
+
+    el("kpi-salary").textContent = medSal ? formatMoney(medSal) : "—";
+    el("kpi-salary-sub").textContent = `${salaries.length} of ${count} disclosed salary`;
+  }
+
+  function renderTierBreakdown(filtered) {
+    const container = el("tier-breakdown");
+    const counts = { Low: 0, Moderate: 0, Elevated: 0, High: 0 };
+    filtered.forEach((j) => {
+      counts[j.risk_tier] = (counts[j.risk_tier] || 0) + 1;
+    });
+    const total = Math.max(1, filtered.length);
+    container.innerHTML = TIER_META.map((t) => {
+      const c = counts[t.key] || 0;
+      const pct = Math.round((c / total) * 100);
+      return `
+        <div class="tier-row">
+          <span class="muted">${t.label}</span>
+          <div class="tier-track">
+            <div class="tier-fill" style="width:${pct}%;background:${t.color};"></div>
+          </div>
+          <span class="tier-count">${c} (${pct}%)</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function renderQualitySummary() {
+    const run = (state.data.recent_runs || [])[0];
+    const grid = el("dq-summary");
+    if (!run) {
+      grid.innerHTML = '<div class="dim">No pipeline run metadata yet.</div>';
+      return;
+    }
+    const items = [
+      { lbl: "Rows Fetched", num: run.rows_fetched ?? 0 },
+      { lbl: "Invalid Dropped", num: run.invalid_rows_dropped ?? 0 },
+      { lbl: "Duplicates Merged", num: run.duplicates_merged ?? 0 },
+      { lbl: "Reposts Flagged", num: run.reposts_detected ?? 0 },
+    ];
+    grid.innerHTML = items
+      .map(
+        (it) => `
+        <div class="dq-stat">
+          <div class="num">${it.num}</div>
+          <div class="lbl">${it.lbl}</div>
+        </div>
+      `
+      )
+      .join("");
+    el("dq-run-id").textContent = `Run: ${run.run_id}`;
+  }
+
+  function renderSkillChart() {
+    const skills = (state.data.skills || []).slice(0, 15);
+    const svg = el("skill-chart-svg");
+    const tooltip = el("chart-tooltip");
+    if (!skills.length) {
+      svg.setAttribute("viewBox", "0 0 600 120");
+      svg.innerHTML =
+        '<text x="300" y="65" text-anchor="middle" fill="#64748b" font-size="13">No skills extracted yet.</text>';
+      return;
+    }
+
+    const metric = state.skillMetric;
+    const isPct = metric === "pct";
+    const width = 760;
+    const height = 310;
+    const margin = { top: 18, right: 16, bottom: 72, left: 42 };
+    const plotW = width - margin.left - margin.right;
+    const plotH = height - margin.top - margin.bottom;
+    const roles = ["DA", "DE", "DS"];
+
+    let maxVal = 0;
+    skills.forEach((s) => {
+      roles.forEach((r) => {
+        const v = isPct ? Number(s.pct?.[r] || 0) : Number(s.counts?.[r] || 0);
+        if (v > maxVal) maxVal = v;
+      });
+    });
+    if (isPct) maxVal = Math.max(20, Math.ceil(maxVal / 20) * 20);
+    else maxVal = Math.max(4, Math.ceil(maxVal / 2) * 2);
+
+    const ticks = 4;
+    let gridSvg = "";
+    for (let i = 0; i <= ticks; i++) {
+      const val = (maxVal / ticks) * i;
+      const y = margin.top + plotH - (val / maxVal) * plotH;
+      const label = isPct ? `${Math.round(val)}%` : `${Math.round(val)}`;
+      gridSvg += `
+        <line x1="${margin.left}" y1="${y}" x2="${width - margin.right}" y2="${y}"
+              stroke="#1e293b" stroke-dasharray="${i === 0 ? "" : "3 3"}" />
+        <text x="${margin.left - 8}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="10"
+              font-family="ui-monospace, monospace">${label}</text>
+      `;
+    }
+
+    const groupW = plotW / skills.length;
+    const barGap = 2;
+    const innerPad = Math.max(4, groupW * 0.16);
+    const barW = Math.max(4, (groupW - innerPad * 2 - barGap * 2) / roles.length);
+
+    let barsSvg = "";
+    skills.forEach((s, idx) => {
+      const gx = margin.left + idx * groupW;
+      roles.forEach((r, rIdx) => {
+        const val = isPct ? Number(s.pct?.[r] || 0) : Number(s.counts?.[r] || 0);
+        const h = (val / maxVal) * plotH;
+        const x = gx + innerPad + rIdx * (barW + barGap);
+        const y = margin.top + plotH - h;
+        barsSvg += `
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, h).toFixed(1)}"
+                rx="2" fill="${ROLE_COLORS[r]}" opacity="0.92"></rect>
+        `;
+      });
+
+      const labelX = gx + groupW / 2;
+      const labelY = margin.top + plotH + 14;
+      barsSvg += `
+        <g class="skill-hit" data-idx="${idx}" style="cursor:pointer;">
+          <rect x="${gx.toFixed(1)}" y="${margin.top}" width="${groupW.toFixed(1)}" height="${plotH + margin.bottom - 10}" fill="transparent"></rect>
+          <text x="${labelX.toFixed(1)}" y="${labelY}" text-anchor="end" fill="#cbd5e1" font-size="10.5"
+                transform="rotate(-38 ${labelX.toFixed(1)} ${labelY})">${escapeHtml(s.skill)}</text>
+        </g>
+      `;
+    });
+
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.innerHTML = gridSvg + barsSvg;
+
+    svg.querySelectorAll(".skill-hit").forEach((node) => {
+      node.addEventListener("mouseenter", (evt) => {
+        const s = skills[Number(node.dataset.idx)];
+        tooltip.innerHTML = `
+          <div class="tooltip-title">${escapeHtml(s.skill)} (${s.total} total)</div>
+          ${roles
+            .map(
+              (r) => `
+            <div class="tooltip-row">
+              <span style="color:${ROLE_COLORS[r]};">${r}</span>
+              <span>${s.counts?.[r] || 0} jobs · ${s.pct?.[r] || 0}%</span>
+            </div>`
+            )
+            .join("")}
+        `;
+        tooltip.classList.add("visible");
+        positionTooltip(evt);
+      });
+      node.addEventListener("mousemove", positionTooltip);
+      node.addEventListener("mouseleave", () => tooltip.classList.remove("visible"));
+    });
+  }
+
+  function positionTooltip(evt) {
+    const tooltip = el("chart-tooltip");
+    const pad = 14;
+    let x = evt.clientX + pad;
+    let y = evt.clientY + pad;
+    const rect = tooltip.getBoundingClientRect();
+    if (x + rect.width > window.innerWidth - 10) x = evt.clientX - rect.width - pad;
+    if (y + rect.height > window.innerHeight - 10) y = evt.clientY - rect.height - pad;
+    tooltip.style.left = `${x}px`;
+    tooltip.style.top = `${y}px`;
+  }
+
+  function renderJobTable(filtered) {
+    const tbody = el("job-tbody");
+    el("table-count").textContent = `${filtered.length} posting${filtered.length === 1 ? "" : "s"}`;
+
+    if (!filtered.length) {
+      tbody.innerHTML =
+        '<tr><td colspan="6" class="empty-state">No postings match your current filters.</td></tr>';
+      return;
+    }
+
+    const rowsHtml = filtered
+      .map((job) => {
+        const isExpanded = state.expandedUid === job.job_uid;
+        const repostTag =
+          job.repost_count > 0
+            ? `<span class="dim"> · Reposted ${job.repost_count}×</span>`
+            : job.near_dup_similarity >= 0.85
+            ? `<span class="dim"> · Near-dup (${Math.round(job.near_dup_similarity * 100)}%)</span>`
+            : "";
+
+        let detailRow = "";
+        if (isExpanded) {
+          const reasons = job.risk_reasons || [];
+          const reasonsHtml = reasons.length
+            ? `<ul class="reason-list">${reasons
+                .map(
+                  (r) => `
+                <li class="reason-item">
+                  <span class="reason-pts sev-${escapeHtml(r.severity)}">+${r.points}</span>
+                  <div>
+                    <div class="reason-cat">${escapeHtml(r.category)}</div>
+                    <div>${escapeHtml(r.explanation)}</div>
+                  </div>
+                </li>`
+                )
+                .join("")}</ul>`
+            : `<div class="clean-note">No ghost or scam red flags triggered. Posting appears fresh, specific, and transparent.</div>`;
+
+          const skillsHtml = (job.skills || []).length
+            ? job.skills.map((s) => `<span class="skill-chip">${escapeHtml(s)}</span>`).join("")
+            : '<span class="dim">No taxonomy skills detected</span>';
+
+          detailRow = `
+            <tr class="detail-row">
+              <td colspan="6">
+                <div class="detail-panel">
+                  <div class="detail-section">
+                    <h4>Ghost &amp; Scam Risk Breakdown (${job.ghost_score}/100 · ${escapeHtml(job.risk_tier)})</h4>
+                    ${reasonsHtml}
+                  </div>
+                  <div class="detail-section">
+                    <h4>Extracted Skills</h4>
+                    <div class="skill-chips">${skillsHtml}</div>
+                    <h4>Posting Metadata</h4>
+                    <div class="meta-grid">
+                      <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
+                      <div><span class="lbl">Location Bucket</span>${escapeHtml(job.location_bucket)}</div>
+                      <div><span class="lbl">First Seen</span>${formatShortDate(job.first_seen_at)}</div>
+                      <div><span class="lbl">Last Seen</span>${formatShortDate(job.last_seen_at)}</div>
+                      <div><span class="lbl">Repost Count</span><span class="mono">${job.repost_count}</span></div>
+                      <div><span class="lbl">Max TF-IDF Sim</span><span class="mono">${Number(job.near_dup_similarity || 0).toFixed(2)}</span></div>
+                      ${
+                        job.contact_email
+                          ? `<div style="grid-column:1/-1;"><span class="lbl">Contact Email</span><span class="mono">${escapeHtml(job.contact_email)}</span></div>`
+                          : ""
+                      }
+                    </div>
+                    <a class="btn-source" href="${escapeHtml(job.url)}" target="_blank" rel="noopener noreferrer">
+                      Open Source Posting &#8599;
+                    </a>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          `;
+        }
+
+        return `
+          <tr class="job-row ${isExpanded ? "expanded" : ""}" data-uid="${escapeHtml(job.job_uid)}">
+            <td>
+              <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}</div>
+              <div class="job-sub">${escapeHtml(job.company)}${repostTag}</div>
+            </td>
+            <td><span class="badge-role role-${escapeHtml(job.role_family)}">${escapeHtml(job.role_family)}</span></td>
+            <td>
+              <div>${escapeHtml(job.location)}</div>
+              <div class="job-sub">${escapeHtml(job.source)}</div>
+            </td>
+            <td class="mono">${formatSalaryRange(job)}</td>
+            <td class="mono">${job.days_open}d</td>
+            <td>
+              <span class="score-pill tier-${escapeHtml(job.risk_tier)}">
+                ${job.ghost_score} · ${escapeHtml(job.risk_tier)}
+              </span>
+            </td>
+          </tr>
+          ${detailRow}
+        `;
+      })
+      .join("");
+
+    tbody.innerHTML = rowsHtml;
+    tbody.querySelectorAll("tr.job-row").forEach((tr) => {
+      tr.addEventListener("click", () => {
+        const uid = tr.dataset.uid;
+        state.expandedUid = state.expandedUid === uid ? null : uid;
+        renderJobTable(getFilteredJobs());
+      });
+    });
+  }
+
+  function renderAll() {
+    const filtered = getFilteredJobs();
+    renderKPIs(filtered);
+    renderTierBreakdown(filtered);
+    renderJobTable(filtered);
+  }
+
+  function bindControls() {
+    document.querySelectorAll(".role-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".role-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.role = btn.dataset.role;
+        state.expandedUid = null;
+        renderAll();
+      });
+    });
+
+    el("loc-filter").addEventListener("change", (e) => {
+      state.location = e.target.value;
+      state.expandedUid = null;
+      renderAll();
+    });
+
+    el("score-filter").addEventListener("input", (e) => {
+      state.maxScore = Number(e.target.value);
+      el("score-val").textContent = state.maxScore;
+      renderAll();
+    });
+
+    el("search-input").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      renderAll();
+    });
+
+    el("reset-btn").addEventListener("click", () => {
+      state.role = "ALL";
+      state.location = "ALL";
+      state.maxScore = 100;
+      state.search = "";
+      state.sortBy = "ghost_score";
+      state.sortDir = "desc";
+      state.expandedUid = null;
+      document.querySelectorAll(".role-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.role === "ALL");
+      });
+      el("loc-filter").value = "ALL";
+      el("score-filter").value = "100";
+      el("score-val").textContent = "100";
+      el("search-input").value = "";
+      renderAll();
+    });
+
+    document.querySelectorAll("thead th.sortable").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.sort;
+        if (state.sortBy === key) {
+          state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+        } else {
+          state.sortBy = key;
+          state.sortDir = key === "company" ? "asc" : "desc";
+        }
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll(".metric-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".metric-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.skillMetric = btn.dataset.metric;
+        renderSkillChart();
+      });
+    });
+  }
+
+  async function init() {
+    try {
+      state.data = await loadData();
+      renderHeader();
+      renderQualitySummary();
+      renderSkillChart();
+      bindControls();
+      renderAll();
+    } catch (err) {
+      document.querySelector(".container").innerHTML = `
+        <div class="card" style="margin-top:40px;text-align:center;">
+          <h2>Unable to load dashboard data</h2>
+          <p class="muted">Run <code>python -m pipeline.run --demo</code> to generate <code>dashboard/data.json</code> and <code>dashboard/data.js</code>.</p>
+          <p class="dim" style="font-family:var(--mono);font-size:12px;">${escapeHtml(err.message)}</p>
+        </div>
+      `;
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

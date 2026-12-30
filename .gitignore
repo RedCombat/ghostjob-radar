@@ -1,0 +1,29 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Raw snapshots & local DuckDB database
+data/raw/
+data/*.duckdb
+data/*.duckdb.wal
+data/*.tmp
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

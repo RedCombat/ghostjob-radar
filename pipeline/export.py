@@ -1,0 +1,144 @@
+"""Export DuckDB analytics and job rows into static dashboard/data.json (+ data.js for file://)."""
+
+from __future__ import annotations
+
+import json
+import statistics
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from pipeline.filters import JobFilter
+from pipeline.storage import JobStore
+from scoring.skills import aggregate_skills_by_role
+
+
+def _serialize_dt(val: Any) -> str | None:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return str(val)
+
+
+def build_dashboard_payload(
+    store: JobStore,
+    job_filter: JobFilter,
+    mode: str = "demo",
+    top_skills_n: int = 15,
+) -> dict[str, Any]:
+    """Compute KPIs, skill demand matrix, risk breakdown, and serialized job rows."""
+    raw_jobs = store.fetch_all_jobs(active_only=True)
+    jobs_out: list[dict[str, Any]] = []
+    salaries: list[float] = []
+    fresh_low_risk = 0
+    role_counts: dict[str, int] = {"DA": 0, "DE": 0, "DS": 0, "AE": 0}
+    tier_counts: dict[str, int] = {"Low": 0, "Moderate": 0, "Elevated": 0, "High": 0}
+    source_counts: dict[str, int] = {}
+
+    for job in raw_jobs:
+        role = job["role_family"]
+        role_counts[role] = role_counts.get(role, 0) + 1
+        tier = job.get("risk_tier", "Low")
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
+        src = job.get("source", "unknown")
+        source_counts[src] = source_counts.get(src, 0) + 1
+
+        score = int(job.get("ghost_score", 0))
+        days_open = int(job.get("days_open", 0))
+        if days_open < 14 and score <= 24:
+            fresh_low_risk += 1
+
+        sal_mid = job.get("annual_salary_mid")
+        if sal_mid is not None and sal_mid > 0:
+            salaries.append(float(sal_mid))
+
+        loc_bucket = job_filter.match_location_bucket(
+            job.get("location", ""), bool(job.get("is_remote", False))
+        )
+        jobs_out.append(
+            {
+                "job_uid": job["job_uid"],
+                "source": src,
+                "company": job["company"],
+                "title": job["title"],
+                "role_family": role,
+                "location": job["location"],
+                "location_bucket": loc_bucket,
+                "is_remote": bool(job.get("is_remote", False)),
+                "url": job["url"],
+                "salary_min": job.get("salary_min"),
+                "salary_max": job.get("salary_max"),
+                "salary_currency": job.get("salary_currency") or "USD",
+                "salary_period": job.get("salary_period") or "year",
+                "annual_salary_mid": sal_mid,
+                "contact_email": job.get("contact_email"),
+                "posted_at": _serialize_dt(job.get("posted_at")),
+                "first_seen_at": _serialize_dt(job.get("first_seen_at")),
+                "last_seen_at": _serialize_dt(job.get("last_seen_at")),
+                "days_open": days_open,
+                "repost_count": int(job.get("repost_count", 0)),
+                "near_dup_similarity": float(job.get("near_dup_similarity", 0.0)),
+                "ghost_score": score,
+                "risk_tier": tier,
+                "risk_reasons": job.get("risk_reasons", []),
+                "skills": job.get("skills", []),
+            }
+        )
+
+    total = len(jobs_out)
+    avg_score = round(sum(j["ghost_score"] for j in jobs_out) / total, 1) if total else 0.0
+    fresh_pct = round((fresh_low_risk / total) * 100, 1) if total else 0.0
+    median_salary = round(statistics.median(salaries)) if salaries else None
+
+    skills_matrix = aggregate_skills_by_role(
+        jobs_out,
+        top_n=top_skills_n,
+        primary_roles=("DA", "DE", "DS"),
+    )
+
+    runs = store.fetch_recent_runs(limit=5)
+    for r in runs:
+        r["started_at"] = _serialize_dt(r.get("started_at"))
+        r["finished_at"] = _serialize_dt(r.get("finished_at"))
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "mode": mode,
+        "kpis": {
+            "total_active": total,
+            "fresh_low_risk_count": fresh_low_risk,
+            "fresh_low_risk_pct": fresh_pct,
+            "avg_ghost_score": avg_score,
+            "median_salary": median_salary,
+            "disclosed_salary_count": len(salaries),
+        },
+        "breakdowns": {
+            "roles": role_counts,
+            "risk_tiers": tier_counts,
+            "sources": source_counts,
+        },
+        "skills": skills_matrix,
+        "jobs": jobs_out,
+        "recent_runs": runs,
+    }
+
+
+def export_dashboard_data(
+    payload: dict[str, Any],
+    json_path: str | Path,
+    js_path: str | Path | None = None,
+) -> tuple[Path, Path | None]:
+    """Write static dashboard/data.json and optional dashboard/data.js (for offline file://)."""
+    jpath = Path(json_path)
+    jpath.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=2)
+    jpath.write_text(serialized, encoding="utf-8")
+
+    out_js: Path | None = None
+    if js_path:
+        out_js = Path(js_path)
+        out_js.parent.mkdir(parents=True, exist_ok=True)
+        out_js.write_text(f"window.GHOSTJOB_DATA = {serialized};\n", encoding="utf-8")
+
+    return jpath, out_js
