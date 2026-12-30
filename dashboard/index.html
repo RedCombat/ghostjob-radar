@@ -61,14 +61,18 @@
     <section class="card picks-card" aria-label="Top 10 Picks">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Top 10 Picks — New-Grad &amp; Early-Career (Max 1 per Company)</h2>
-          <p class="card-subtitle">Ranked by Entry/New Grad &gt; Mid, San Antonio &gt; Remote US &gt; Texas, lowest ghost risk, freshest</p>
+          <h2 class="card-title">Top 10 Picks — New-Grad &amp; Early-Career (Max 1 per Company · Risk ≤ 35)</h2>
+          <p class="card-subtitle">Excludes Senior/Staff/Principal, PhD/Internships, and Sales Engineers by default</p>
         </div>
         <div class="picks-controls">
           <div class="segmented" role="group" aria-label="Top 10 role scope">
             <button class="picks-scope-btn active" data-scope="all">All CS Roles</button>
             <button class="picks-scope-btn" data-scope="data">Data Roles</button>
           </div>
+          <label class="toggle-pill" title="Include Intern, Co-op, PhD, and Master's-only roles in Top 10">
+            <input id="picks-include-interns" type="checkbox" />
+            <span>Include Internships</span>
+          </label>
           <label class="toggle-pill" title="Include Senior, Staff, Principal, Lead, and Director roles in Top 10">
             <input id="picks-include-senior" type="checkbox" />
             <span>Include Senior</span>
@@ -134,6 +138,7 @@
           <p class="card-subtitle">Click any posting row to inspect itemized risk signals, detected skills, and source link</p>
         </div>
         <div class="header-actions">
+          <span id="status-summary" class="pill">Saved: 0 · Applied: 0 · Hidden: 0</span>
           <span id="table-count" class="pill">0 postings</span>
           <button id="export-csv-btn" class="btn-export" type="button" title="Export currently filtered jobs to CSV">
             &#8681; Export CSV
@@ -169,6 +174,17 @@
             <option value="San Antonio, TX">San Antonio, TX</option>
             <option value="Texas">Texas</option>
             <option value="Remote">Remote</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Status</span>
+          <select id="status-filter" class="select" aria-label="Filter by saved/applied/hidden status">
+            <option value="ACTIVE">Active (Hide Dismissed)</option>
+            <option value="saved">Saved</option>
+            <option value="applied">Applied</option>
+            <option value="hidden">Hidden</option>
+            <option value="ALL">All (Incl. Hidden)</option>
           </select>
         </div>
 

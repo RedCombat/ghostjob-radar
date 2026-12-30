@@ -162,6 +162,107 @@ def _tier_from_score(score: int, config: dict[str, Any]) -> RiskTier:
     return "High"
 
 
+def _title_tokens(title: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", (title or "").lower()))
+
+
+_GENERIC_ROLE_WORDS = {
+    "software",
+    "engineer",
+    "engineering",
+    "developer",
+    "data",
+    "scientist",
+    "science",
+    "analyst",
+    "analytics",
+    "senior",
+    "sr",
+    "staff",
+    "principal",
+    "lead",
+    "manager",
+    "director",
+    "associate",
+    "junior",
+    "jr",
+    "intern",
+    "internship",
+    "remote",
+    "us",
+    "usa",
+    "the",
+    "and",
+    "for",
+    "of",
+    "in",
+    "to",
+    "i",
+    "ii",
+    "iii",
+    "iv",
+    "v",
+    "1",
+    "2",
+    "3",
+    "4",
+}
+
+
+def _titles_match_closely(title_a: str, title_b: str, min_jaccard: float = 0.55) -> bool:
+    """Return True only if two titles represent closely matching roles (not Android vs iOS)."""
+    ta = _title_tokens(title_a)
+    tb = _title_tokens(title_b)
+    if not ta or not tb:
+        return False
+    if ta == tb:
+        return True
+
+    # Check distinguishing domain words (e.g., "android" vs "ios", "security" vs "payments").
+    da = ta - _GENERIC_ROLE_WORDS
+    db = tb - _GENERIC_ROLE_WORDS
+    if da and db and da.isdisjoint(db):
+        return False
+
+    jaccard = len(ta & tb) / len(ta | tb)
+    return jaccard >= min_jaccard
+
+
+def _strip_company_boilerplate(jobs: list[dict[str, Any]]) -> list[str]:
+    """Remove lines/paragraphs repeated across multiple postings from the same company."""
+    by_company_lines: dict[str, dict[str, int]] = {}
+    split_descs: list[list[str]] = []
+
+    for job in jobs:
+        company = (job.get("company") or "").strip().lower()
+        lines = [
+            ln.strip()
+            for ln in (job.get("description") or "").splitlines()
+            if ln.strip()
+        ]
+        split_descs.append(lines)
+        counts = by_company_lines.setdefault(company, {})
+        for norm in {re.sub(r"\s+", " ", ln.lower()) for ln in lines if len(ln) >= 40}:
+            counts[norm] = counts.get(norm, 0) + 1
+
+    cleaned: list[str] = []
+    for job, lines in zip(jobs, split_descs):
+        company = (job.get("company") or "").strip().lower()
+        counts = by_company_lines.get(company, {})
+        # Only strip lines repeated in >=2 postings when company actually has multiple postings.
+        kept = [
+            ln
+            for ln in lines
+            if not (len(ln) >= 40 and counts.get(re.sub(r"\s+", " ", ln.lower()), 0) >= 2)
+        ]
+        # Fall back to original description if stripping removed almost everything (true exact repost!)
+        text = "\n".join(kept).strip()
+        if len(text.split()) < 15:
+            text = job.get("description") or ""
+        cleaned.append(text)
+    return cleaned
+
+
 def detect_near_duplicates(
     jobs: list[dict[str, Any]],
     same_company_threshold: float = 0.85,
@@ -170,6 +271,9 @@ def detect_near_duplicates(
 ) -> dict[str, dict[str, Any]]:
     """Detect near-identical descriptions via TF-IDF cosine similarity.
 
+    For same-company postings, strips repeated company boilerplate and requires
+    close title similarity so sibling roles (e.g., Android vs iOS) aren't false-flagged.
+
     Returns a mapping: job_uid -> {"similarity": float, "matched_uid": str,
     "matched_company": str, "same_company": bool}.
     """
@@ -177,7 +281,7 @@ def detect_near_duplicates(
     if len(candidates) < 2:
         return {}
 
-    texts = [j["description"] for j in candidates]
+    texts = _strip_company_boilerplate(candidates)
     try:
         vectorizer = TfidfVectorizer(
             stop_words="english",
@@ -196,27 +300,34 @@ def detect_near_duplicates(
         uid_i = job["job_uid"]
         company_i = (job.get("company") or "").strip().lower()
         hash_i = job.get("description_hash")
+        title_i = job.get("title") or ""
 
         best: dict[str, Any] | None = None
         for j, other in enumerate(candidates):
             if i == j:
                 continue
             uid_j = other["job_uid"]
-            # Exact hash matches are tracked separately by repost_count; still note cross-uid matches
             company_j = (other.get("company") or "").strip().lower()
             same_company = company_i == company_j
-            threshold = same_company_threshold if same_company else cross_company_threshold
+            exact_hash = bool(hash_i and hash_i == other.get("description_hash"))
 
+            # For same-company near-dups (non-exact hash), require close title match to avoid
+            # flagging sibling roles like "SWE - Android" vs "SWE - iOS".
+            if same_company and not exact_hash:
+                if not _titles_match_closely(title_i, other.get("title") or ""):
+                    continue
+
+            threshold = same_company_threshold if same_company else cross_company_threshold
             sim = float(sim_matrix[i, j])
             if sim < threshold:
                 continue
-            # Prefer same-company matches over cross-company matches, then highest similarity
+
             candidate_info = {
                 "similarity": round(sim, 3),
                 "matched_uid": uid_j,
                 "matched_company": other.get("company", ""),
                 "same_company": same_company,
-                "exact_hash_match": bool(hash_i and hash_i == other.get("description_hash")),
+                "exact_hash_match": exact_hash,
             }
             if best is None:
                 best = candidate_info

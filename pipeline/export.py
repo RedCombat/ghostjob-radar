@@ -37,6 +37,12 @@ def build_dashboard_payload(
     tier_counts: dict[str, int] = {"Low": 0, "Moderate": 0, "Elevated": 0, "High": 0}
     source_counts: dict[str, int] = {}
 
+    _INTERN_OR_GRAD_DEG_RE = re.compile(
+        r"\b(?:ph\.?d\.?|doctorate|intern(?:ship)?|co-?op|masters[\s-]only|m\.?s\.?[\s-]only)\b",
+        re.IGNORECASE,
+    )
+    _SALES_ENG_RE = re.compile(r"\b(?:sales|account)\s+engineer\b", re.IGNORECASE)
+
     for job in raw_jobs:
         role = job["role_family"]
         role_counts[role] = role_counts.get(role, 0) + 1
@@ -59,14 +65,23 @@ def build_dashboard_payload(
         )
         exp_level = job.get("experience_level") or "Mid"
         is_priority = loc_bucket in {"San Antonio, TX", "Remote"}
+        title_str = str(job.get("title") or "")
+        desc_str = str(job.get("description") or "")
+        is_intern_or_phd = bool(
+            _INTERN_OR_GRAD_DEG_RE.search(title_str)
+            or re.search(r"\b(?:ph\.?d\.?\s+(?:required|preferred|degree)|currently\s+enrolled\s+in\s+a\s+ph\.?d)\b", desc_str, re.IGNORECASE)
+        )
+        is_sales_eng = bool(_SALES_ENG_RE.search(title_str))
         jobs_out.append(
             {
                 "job_uid": job["job_uid"],
                 "source": src,
                 "company": job["company"],
-                "title": job["title"],
+                "title": title_str,
                 "role_family": role,
                 "experience_level": exp_level,
+                "is_intern_or_phd": is_intern_or_phd,
+                "is_sales_eng": is_sales_eng,
                 "location": job["location"],
                 "location_bucket": loc_bucket,
                 "is_priority_location": is_priority,
@@ -115,7 +130,11 @@ def build_dashboard_payload(
         candidates = [
             j
             for j in pool
-            if j["experience_level"] != "Senior" and not senior_guard_re.search(j["title"])
+            if j["experience_level"] != "Senior"
+            and not senior_guard_re.search(j["title"])
+            and not j.get("is_intern_or_phd", False)
+            and not j.get("is_sales_eng", False)
+            and int(j.get("ghost_score", 100)) <= 35
         ]
         ordered = sorted(
             candidates,

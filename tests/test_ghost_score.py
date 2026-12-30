@@ -222,3 +222,41 @@ def test_tfidf_detects_near_duplicate_same_company_repost():
 
     scored = score_jobs(jobs)
     assert any(r["code"] == "near_dup_same_company" for r in scored[0]["risk_reasons"])
+
+
+def test_tfidf_ignores_same_company_sibling_roles_with_boilerplate():
+    shared_boilerplate = (
+        "About Acme Tech: We are building the fastest financial operating system for modern "
+        "businesses worldwide. Our offices span San Francisco, New York, Miami, and Austin with "
+        "comprehensive medical, dental, vision, 401k matching, parental leave, wellness stipend, "
+        "and unlimited PTO. Acme Tech is an equal opportunity employer committed to building an "
+        "inclusive, diverse team regardless of race, color, religion, gender, or veteran status."
+    )
+    jobs = [
+        {
+            "job_uid": "sib-1",
+            "company": "Acme Tech",
+            "title": "Software Engineer, Android",
+            "description": f"Build Kotlin and Jetpack Compose mobile apps with offline caching.\n{shared_boilerplate}",
+            "description_hash": "hash-android",
+            "days_open": 5,
+            "repost_count": 0,
+            "salary_min": 150000,
+            "salary_max": 190000,
+            "url": "https://example.com/android",
+        },
+        {
+            "job_uid": "sib-2",
+            "company": "Acme Tech",
+            "title": "Software Engineer, iOS",
+            "description": f"Build Swift and SwiftUI mobile apps with Core Data synchronization.\n{shared_boilerplate}",
+            "description_hash": "hash-ios",
+            "days_open": 5,
+            "repost_count": 0,
+            "salary_min": 150000,
+            "salary_max": 190000,
+            "url": "https://example.com/ios",
+        },
+    ]
+    matches = detect_near_duplicates(jobs, same_company_threshold=0.85)
+    assert matches == {}

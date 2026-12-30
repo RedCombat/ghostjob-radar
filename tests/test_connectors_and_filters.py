@@ -183,6 +183,9 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
         (RawJobRecord(source="greenhouse", source_job_id="r1", company="Reddit", title="Data Engineer", location="Remote US", is_remote=True, url="https://ex.com/r1", posted_at=now), "DE"),
         (RawJobRecord(source="greenhouse", source_job_id="r2", company="Reddit", title="Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/r2", posted_at=now), "CS"),
         (RawJobRecord(source="greenhouse", source_job_id="s1", company="Stripe", title="Staff Data Scientist", location="Remote US", is_remote=True, url="https://ex.com/s1", posted_at=now), "DS"),
+        (RawJobRecord(source="greenhouse", source_job_id="i1", company="Instacart", title="ML Engineer, PhD Intern", location="Remote US", is_remote=True, url="https://ex.com/i1", posted_at=now), "DS"),
+        (RawJobRecord(source="greenhouse", source_job_id="se1", company="DoorDash", title="Sales Engineer", location="Remote US", is_remote=True, url="https://ex.com/se1", posted_at=now), "CS"),
+        (RawJobRecord(source="ashby", source_job_id="stale1", company="OldCo", title="Junior Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/stale1", posted_at=now), "CS"),
         (RawJobRecord(source="ashby", source_job_id="a1", company="Ramp", title="New Grad Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/a1", posted_at=now), "CS"),
         (RawJobRecord(source="usajobs", source_job_id="u1", company="Air Force", title="Data Analyst", location="San Antonio, TX", is_remote=False, url="https://ex.com/u1", posted_at=now), "DA"),
     ]
@@ -192,8 +195,12 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
         all_jobs = store.fetch_all_jobs()
         for j in all_jobs:
             j["experience_level"] = classify_experience_level(j["title"], j["description"])
-            j["ghost_score"] = 0
-            j["risk_tier"] = "Low"
+            if j["company"] == "OldCo":
+                j["ghost_score"] = 52
+                j["risk_tier"] = "Elevated"
+            else:
+                j["ghost_score"] = 0
+                j["risk_tier"] = "Low"
             j["risk_reasons"] = []
             j["skills"] = []
         store.update_enrichments(all_jobs)
@@ -203,6 +210,9 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     companies = [p["company"] for p in picks]
     assert len(companies) == len(set(companies))  # max 1 per company
     assert all("Staff" not in p["title"] for p in picks)
+    assert all("PhD Intern" not in p["title"] for p in picks)
+    assert all("Sales Engineer" not in p["title"] for p in picks)
+    assert all(p["ghost_score"] <= 35 for p in picks)
     assert picks[0]["company"] == "Ramp"  # Entry/New Grad ranked ahead of Mid
     assert picks[1]["location_bucket"] == "San Antonio, TX"  # SA ranked ahead of Remote for Mid
 

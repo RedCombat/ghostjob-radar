@@ -1,11 +1,14 @@
 (() => {
   "use strict";
 
+  const STATUS_STORAGE_KEY = "ghostjob_radar_status_v1";
+
   const state = {
     data: null,
     role: "ALL",
     level: "ALL",
     location: "ALL",
+    statusFilter: "ACTIVE", // "ACTIVE" | "saved" | "applied" | "hidden" | "ALL"
     maxScore: 100,
     search: "",
     sortBy: "ghost_score",
@@ -14,10 +17,49 @@
     skillMetric: "count", // "count" | "pct"
     picksScope: "all",    // "all" (All CS Roles) | "data" (DA/DE/DS/AE)
     picksIncludeSenior: false,
+    picksIncludeInterns: false,
+    statuses: {},         // canonicalKey -> "saved" | "applied" | "hidden"
   };
 
   const SENIOR_GUARD_RE = /\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b/i;
+  const INTERN_PHD_RE = /\b(?:ph\.?d\.?|doctorate|intern(?:ship)?|co-?op|masters[\s-]only|m\.?s\.?[\s-]only)\b/i;
+  const SALES_ENG_RE = /\b(?:sales|account)\s+engineer\b/i;
   const DATA_ROLES = new Set(["DA", "DE", "DS", "AE"]);
+
+  function loadStatuses() {
+    try {
+      const raw = localStorage.getItem(STATUS_STORAGE_KEY);
+      state.statuses = raw ? JSON.parse(raw) : {};
+    } catch {
+      state.statuses = {};
+    }
+  }
+
+  function saveStatuses() {
+    try {
+      localStorage.setItem(STATUS_STORAGE_KEY, JSON.stringify(state.statuses));
+    } catch {
+      // Ignore storage quota/private-mode errors
+    }
+  }
+
+  function jobStatusKey(job) {
+    return job.url || job.job_uid;
+  }
+
+  function getJobStatus(job) {
+    return state.statuses[jobStatusKey(job)] || "";
+  }
+
+  function setJobStatus(job, status) {
+    const key = jobStatusKey(job);
+    if (state.statuses[key] === status) {
+      delete state.statuses[key];
+    } else {
+      state.statuses[key] = status;
+    }
+    saveStatuses();
+  }
 
   const ROLE_COLORS = {
     DA: "#38bdf8",
@@ -101,6 +143,17 @@
       if (state.level !== "ALL" && (job.experience_level || "Mid") !== state.level) return false;
       if (state.location !== "ALL" && job.location_bucket !== state.location) return false;
       if (job.ghost_score > state.maxScore) return false;
+
+      const st = getJobStatus(job);
+      if (state.statusFilter === "ACTIVE" && st === "hidden") return false;
+      if (
+        state.statusFilter !== "ACTIVE" &&
+        state.statusFilter !== "ALL" &&
+        st !== state.statusFilter
+      ) {
+        return false;
+      }
+
       if (q) {
         const hay = [
           job.title,
@@ -142,9 +195,35 @@
     el("updated-at").textContent = `Updated ${formatShortDate(state.data.generated_at)}`;
   }
 
+  function activeFilterLabel() {
+    const parts = [];
+    if (state.role !== "ALL") parts.push(state.role === "CS" ? "CS/SWE" : state.role);
+    if (state.level !== "ALL") parts.push(state.level);
+    if (state.location !== "ALL") parts.push(state.location);
+    if (state.maxScore < 100) parts.push(`≤${state.maxScore}`);
+    if (state.statusFilter === "saved") parts.push("Saved");
+    if (state.statusFilter === "applied") parts.push("Applied");
+    if (state.statusFilter === "hidden") parts.push("Hidden");
+    return parts.length ? parts.join(" · ") : "All active roles";
+  }
+
+  function renderStatusSummary() {
+    let saved = 0;
+    let applied = 0;
+    let hidden = 0;
+    (state.data?.jobs || []).forEach((job) => {
+      const st = getJobStatus(job);
+      if (st === "saved") saved++;
+      else if (st === "applied") applied++;
+      else if (st === "hidden") hidden++;
+    });
+    el("status-summary").textContent = `Saved: ${saved} · Applied: ${applied} · Hidden: ${hidden}`;
+  }
+
   function renderKPIs(filtered) {
     const allCount = state.data.jobs.length;
     const count = filtered.length;
+    const scopeText = activeFilterLabel();
     const freshLow = filtered.filter((j) => j.days_open < 14 && j.ghost_score <= 24).length;
     const freshPct = count ? ((freshLow / count) * 100).toFixed(1) : "0.0";
     const avgScore = count
@@ -157,7 +236,7 @@
 
     el("kpi-total").textContent = count;
     el("kpi-total-sub").textContent =
-      count === allCount ? "Across all active sources" : `Filtered from ${allCount} active roles`;
+      count === allCount ? `All ${allCount} active roles` : `${scopeText} (of ${allCount})`;
 
     el("kpi-fresh").textContent = `${freshPct}%`;
     el("kpi-fresh-sub").textContent = `${freshLow} of ${count} postings (<14d & low risk)`;
@@ -165,17 +244,19 @@
 
     el("kpi-score").textContent = avgScore;
     el("kpi-score-sub").textContent =
-      Number(avgScore) <= 24
-        ? "Healthy market signal"
+      count === 0
+        ? "No matching postings"
+        : Number(avgScore) <= 24
+        ? `Healthy (${scopeText})`
         : Number(avgScore) <= 49
-        ? "Moderate ambiguity / aging"
-        : "Elevated ghost risk";
+        ? `Moderate (${scopeText})`
+        : `Elevated (${scopeText})`;
     const scoreBar = el("kpi-score-bar");
     scoreBar.style.width = `${Math.min(100, Number(avgScore))}%`;
     scoreBar.style.background = scoreColor(Number(avgScore));
 
     el("kpi-salary").textContent = medSal ? formatMoney(medSal) : "—";
-    el("kpi-salary-sub").textContent = `${salaries.length} of ${count} disclosed salary`;
+    el("kpi-salary-sub").textContent = `${salaries.length} of ${count} disclosed (${scopeText})`;
   }
 
   function renderTierBreakdown(filtered) {
@@ -372,7 +453,13 @@
     const expRank = { "Entry / New Grad": 0, Mid: 1, Senior: 2 };
 
     const candidates = (state.data?.jobs || []).filter((job) => {
+      if (getJobStatus(job) === "hidden") return false;
+      if (Number(job.ghost_score) > 35) return false;
       if (state.picksScope === "data" && !DATA_ROLES.has(job.role_family)) return false;
+      if (SALES_ENG_RE.test(job.title || "") || job.is_sales_eng) return false;
+      if (!state.picksIncludeInterns) {
+        if (job.is_intern_or_phd || INTERN_PHD_RE.test(job.title || "")) return false;
+      }
       if (!state.picksIncludeSenior) {
         if ((job.experience_level || "Mid") === "Senior") return false;
         if (SENIOR_GUARD_RE.test(job.title || "")) return false;
@@ -454,6 +541,7 @@
       return;
     }
     const headers = [
+      "status",
       "title",
       "company",
       "role_family",
@@ -475,6 +563,7 @@
     rows.forEach((j) => {
       lines.push(
         [
+          getJobStatus(j) || "active",
           j.title,
           j.company,
           j.role_family,
@@ -585,18 +674,28 @@
           `;
         }
 
-        const rowClass =
+        const jobStatus = getJobStatus(job);
+        const rowClass = [
           job.location_bucket === "San Antonio, TX"
             ? "satx-row"
             : job.location_bucket === "Remote"
             ? "priority-row"
-            : "";
+            : "",
+          jobStatus === "hidden" ? "row-hidden" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
 
         return `
           <tr class="job-row ${rowClass} ${isExpanded ? "expanded" : ""}" data-uid="${escapeHtml(job.job_uid)}">
             <td>
               <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}</div>
               <div class="job-sub">${escapeHtml(job.company)} · ${levelTag(job.experience_level)}${repostTag}</div>
+              <div class="status-actions">
+                <button type="button" class="act-pill ${jobStatus === "saved" ? "active-saved" : ""}" data-action="saved" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "saved" ? "★ Saved" : "Save"}</button>
+                <button type="button" class="act-pill ${jobStatus === "applied" ? "active-applied" : ""}" data-action="applied" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "applied" ? "✓ Applied" : "Applied"}</button>
+                <button type="button" class="act-pill ${jobStatus === "hidden" ? "active-hidden" : ""}" data-action="hidden" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "hidden" ? "Unhide" : "Hide"}</button>
+              </div>
             </td>
             <td><span class="badge-role role-${escapeHtml(job.role_family)}">${escapeHtml(job.role_family)}</span></td>
             <td>
@@ -617,6 +716,22 @@
       .join("");
 
     tbody.innerHTML = rowsHtml;
+    tbody.querySelectorAll(".act-pill").forEach((btn) => {
+      btn.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        const uid = btn.dataset.uid;
+        const action = btn.dataset.action;
+        const job = (state.data?.jobs || []).find((j) => j.job_uid === uid);
+        if (!job) return;
+        setJobStatus(job, action);
+        if (state.expandedUid === uid && action === "hidden" && state.statusFilter === "ACTIVE") {
+          state.expandedUid = null;
+        }
+        renderTopPicks();
+        renderAll();
+      });
+    });
+
     tbody.querySelectorAll("tr.job-row").forEach((tr) => {
       tr.addEventListener("click", () => {
         const uid = tr.dataset.uid;
@@ -628,6 +743,7 @@
 
   function renderAll() {
     const filtered = getFilteredJobs();
+    renderStatusSummary();
     renderKPIs(filtered);
     renderTierBreakdown(filtered);
     renderJobTable(filtered);
@@ -656,6 +772,12 @@
       renderAll();
     });
 
+    el("status-filter").addEventListener("change", (e) => {
+      state.statusFilter = e.target.value;
+      state.expandedUid = null;
+      renderAll();
+    });
+
     el("export-csv-btn").addEventListener("click", exportFilteredCsv);
 
     el("score-filter").addEventListener("input", (e) => {
@@ -673,6 +795,7 @@
       state.role = "ALL";
       state.level = "ALL";
       state.location = "ALL";
+      state.statusFilter = "ACTIVE";
       state.maxScore = 100;
       state.search = "";
       state.sortBy = "ghost_score";
@@ -683,6 +806,7 @@
       });
       el("level-filter").value = "ALL";
       el("loc-filter").value = "ALL";
+      el("status-filter").value = "ACTIVE";
       el("score-filter").value = "100";
       el("score-val").textContent = "100";
       el("search-input").value = "";
@@ -711,6 +835,11 @@
       });
     });
 
+    el("picks-include-interns").addEventListener("change", (e) => {
+      state.picksIncludeInterns = Boolean(e.target.checked);
+      renderTopPicks();
+    });
+
     el("picks-include-senior").addEventListener("change", (e) => {
       state.picksIncludeSenior = Boolean(e.target.checked);
       renderTopPicks();
@@ -729,6 +858,7 @@
   async function init() {
     try {
       state.data = await loadData();
+      loadStatuses();
       renderHeader();
       renderTopPicks();
       renderQualitySummary();
