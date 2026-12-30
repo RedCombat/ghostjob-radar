@@ -368,12 +368,27 @@ def score_job(
     url = str(data.get("url") or "")
     contact_email = str(data.get("contact_email") or "").strip().lower()
 
-    # 1. Age / staleness / evergreen tiers
+    # 1. Age / staleness / evergreen / multi-year zombie tiers
     stale_days = int(age_cfg.get("stale_days", 30))
     very_stale_days = int(age_cfg.get("very_stale_days", 60))
     chronic_days = int(age_cfg.get("chronic_days", 90))
     evergreen_180_days = int(age_cfg.get("evergreen_180_days", 180))
-    if days_open >= evergreen_180_days:
+    zombie_365_days = int(age_cfg.get("zombie_365_days", 365))
+    if days_open >= zombie_365_days:
+        years = days_open // 365
+        reasons.append(
+            RiskReason(
+                code="age_zombie_365",
+                category="age",
+                points=int(w.get("age_zombie_365", 76)),
+                severity="high",
+                explanation=(
+                    f"Zombie / Multi-Year Evergreen (365d+): Open for {days_open:,} days "
+                    f"({years}y+); likely abandoned, evergreen, or continuously backfilled."
+                ),
+            )
+        )
+    elif days_open >= evergreen_180_days:
         reasons.append(
             RiskReason(
                 code="age_evergreen_180",

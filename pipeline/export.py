@@ -113,9 +113,23 @@ def build_dashboard_payload(
 
     exp_counts: dict[str, int] = {"Entry / New Grad": 0, "Mid": 0, "Senior": 0}
     loc_counts: dict[str, int] = {"San Antonio, TX": 0, "Texas": 0, "Remote": 0, "Other": 0}
+    company_ages: dict[str, list[int]] = {}
     for j in jobs_out:
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
         loc_counts[j["location_bucket"]] = loc_counts.get(j["location_bucket"], 0) + 1
+        co_key = j["company"].strip()
+        company_ages.setdefault(co_key, []).append(int(j["days_open"]))
+
+    company_stats: dict[str, dict[str, Any]] = {}
+    for co_name, ages in company_ages.items():
+        total_open = len(ages)
+        stale_60 = sum(1 for a in ages if a >= 60)
+        company_stats[co_name] = {
+            "total_open": total_open,
+            "median_age_days": round(statistics.median(ages)),
+            "stale_60d_count": stale_60,
+            "pct_stale_60d": round((stale_60 / total_open) * 100, 1) if total_open else 0.0,
+        }
 
     # Rank Top 10 diverse (max 1 per company), excluding Senior/Staff/Principal/Lead/Director.
     # Priority: Entry/New Grad > Mid, San Antonio > Remote > Texas, lowest ghost risk, freshest.
@@ -188,6 +202,7 @@ def build_dashboard_payload(
             "experience_levels": exp_counts,
             "locations": loc_counts,
         },
+        "company_stats": company_stats,
         "top_picks": top_picks,
         "skills": skills_matrix,
         "jobs": jobs_out,

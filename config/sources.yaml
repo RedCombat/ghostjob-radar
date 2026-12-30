@@ -306,6 +306,7 @@ scoring:
     very_stale_days: 60
     chronic_days: 90
     evergreen_180_days: 180
+    zombie_365_days: 365
   repost:
     tfidf_same_company_threshold: 0.85
     tfidf_cross_company_threshold: 0.92
@@ -315,6 +316,7 @@ scoring:
     age_very_stale: 28
     age_chronic: 38
     age_evergreen_180: 52
+    age_zombie_365: 76
     exact_repost_per_count: 18
     exact_repost_cap: 36
     near_dup_same_company: 20

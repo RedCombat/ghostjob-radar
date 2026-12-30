@@ -215,6 +215,8 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     assert all(p["ghost_score"] <= 35 for p in picks)
     assert picks[0]["company"] == "Ramp"  # Entry/New Grad ranked ahead of Mid
     assert picks[1]["location_bucket"] == "San Antonio, TX"  # SA ranked ahead of Remote for Mid
+    assert "company_stats" in payload
+    assert payload["company_stats"]["Reddit"]["total_open"] == 2
 
 
 def test_cli_defaults_to_live_mode():

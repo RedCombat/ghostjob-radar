@@ -96,6 +96,12 @@ def test_aging_tiers_evergreen_60_90_180():
     assert t278 == "Elevated"
     assert any("Chronic Evergreen (180d+)" in r.explanation for r in r278)
 
+    s1959, t1959, r1959 = score_job({**base, "days_open": 1959})
+    assert s1959 >= 75
+    assert t1959 == "High"
+    assert any("Zombie / Multi-Year Evergreen (365d+)" in r.explanation for r in r1959)
+    assert s1959 > s278
+
 
 def test_entry_level_trap_and_boilerplate_detected():
     job = {

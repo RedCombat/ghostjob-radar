@@ -195,6 +195,18 @@
         </div>
 
         <input id="search-input" class="input input-search" type="search" placeholder="Search title, company, or skill (e.g. dbt, Snowflake)..." aria-label="Search postings" />
+        <input id="my-skills-input" class="input input-skills" type="text" placeholder="My skills: Python, SQL, Go, Pandas, scikit-learn..." aria-label="My skills comma-separated" title="Comma-separated skills persisted locally to score each job row" />
+        <div class="filter-group">
+          <span class="filter-label">Sort</span>
+          <select id="sort-select" class="select" aria-label="Sort postings">
+            <option value="ghost_score:desc">Risk: High → Low</option>
+            <option value="ghost_score:asc">Risk: Low → High</option>
+            <option value="days_open:asc">Freshest First</option>
+            <option value="days_open:desc">Oldest First</option>
+            <option value="annual_salary_mid:desc">Highest Salary</option>
+            <option value="skill_match:desc">Best Skill Match</option>
+          </select>
+        </div>
         <button id="reset-btn" class="btn-reset" type="button">Reset</button>
       </div>
 

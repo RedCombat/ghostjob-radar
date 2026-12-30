@@ -2,6 +2,23 @@
   "use strict";
 
   const STATUS_STORAGE_KEY = "ghostjob_radar_status_v1";
+  const SKILLS_STORAGE_KEY = "ghostjob_radar_skills_v1";
+
+  const SKILL_ALIASES = {
+    sklearn: "scikit-learn",
+    "scikit learn": "scikit-learn",
+    postgres: "postgresql",
+    k8s: "kubernetes",
+    genai: "llms",
+    "gen ai": "llms",
+    llm: "llms",
+    powerbi: "power bi",
+    pyspark: "spark",
+    etl: "etl/elt",
+    elt: "etl/elt",
+    cicd: "ci/cd",
+    "a/b": "a/b testing",
+  };
 
   const state = {
     data: null,
@@ -11,6 +28,8 @@
     statusFilter: "ACTIVE", // "ACTIVE" | "saved" | "applied" | "hidden" | "ALL"
     maxScore: 100,
     search: "",
+    mySkillsRaw: "",
+    mySkills: [],         // normalized user skill labels
     sortBy: "ghost_score",
     sortDir: "desc",
     expandedUid: null,
@@ -25,6 +44,74 @@
   const INTERN_PHD_RE = /\b(?:ph\.?d\.?|doctorate|intern(?:ship)?|co-?op|masters[\s-]only|m\.?s\.?[\s-]only)\b/i;
   const SALES_ENG_RE = /\b(?:sales|account)\s+engineer\b/i;
   const DATA_ROLES = new Set(["DA", "DE", "DS", "AE"]);
+
+  function parseMySkills(raw) {
+    const seen = new Set();
+    const out = [];
+    String(raw || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((tok) => {
+        const lower = tok.toLowerCase();
+        const canonical = SKILL_ALIASES[lower] || lower;
+        if (!seen.has(canonical)) {
+          seen.add(canonical);
+          out.push(canonical);
+        }
+      });
+    return out;
+  }
+
+  function loadMySkills() {
+    try {
+      const raw = localStorage.getItem(SKILLS_STORAGE_KEY) || "";
+      state.mySkillsRaw = raw;
+      state.mySkills = parseMySkills(raw);
+    } catch {
+      state.mySkillsRaw = "";
+      state.mySkills = [];
+    }
+  }
+
+  function saveMySkills(raw) {
+    state.mySkillsRaw = raw;
+    state.mySkills = parseMySkills(raw);
+    try {
+      localStorage.setItem(SKILLS_STORAGE_KEY, raw);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function computeSkillMatch(job) {
+    const total = state.mySkills.length;
+    if (!total) return { matched: 0, total: 0, ratio: 0 };
+    const jobSet = new Set((job.skills || []).map((s) => String(s).toLowerCase()));
+    let matched = 0;
+    for (const sk of state.mySkills) {
+      if (jobSet.has(sk)) matched++;
+    }
+    return { matched, total, ratio: matched / total };
+  }
+
+  function formatAge(days) {
+    const d = Number(days) || 0;
+    if (d >= 365) {
+      const yrs = Math.floor(d / 365);
+      return `<span class="age-zombie" title="Open for ${d.toLocaleString("en-US")} days">${yrs}y+ open</span>`;
+    }
+    return `${d}d`;
+  }
+
+  function formatAgePlain(days) {
+    const d = Number(days) || 0;
+    if (d >= 365) {
+      const yrs = Math.floor(d / 365);
+      return `${d.toLocaleString("en-US")}d (${yrs}y+ open)`;
+    }
+    return `${d}d`;
+  }
 
   function loadStatuses() {
     try {
@@ -173,6 +260,13 @@
     const dir = state.sortDir === "asc" ? 1 : -1;
     list.sort((a, b) => {
       const k = state.sortBy;
+      if (k === "skill_match") {
+        const ma = computeSkillMatch(a).matched;
+        const mb = computeSkillMatch(b).matched;
+        if (ma !== mb) return (ma - mb) * dir;
+        if (a.ghost_score !== b.ghost_score) return a.ghost_score - b.ghost_score;
+        return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
+      }
       let va = a[k];
       let vb = b[k];
       if (k === "annual_salary_mid") {
@@ -192,7 +286,24 @@
     const badge = el("mode-badge");
     badge.className = `pill ${mode === "live" ? "pill-live" : "pill-demo"}`;
     badge.innerHTML = `<span class="dot"></span>${mode === "live" ? "Live Feed" : "Demo Seed"}`;
-    el("updated-at").textContent = `Updated ${formatShortDate(state.data.generated_at)}`;
+
+    const iso = state.data.generated_at;
+    const d = iso ? new Date(iso) : null;
+    const updatedEl = el("updated-at");
+    if (d && !Number.isNaN(d.getTime())) {
+      const localText = d.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      const utcText = d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+      updatedEl.textContent = `Last updated: ${localText}`;
+      updatedEl.title = `Generated at ${utcText}`;
+    } else {
+      updatedEl.textContent = `Last updated: ${formatShortDate(iso)}`;
+    }
   }
 
   function activeFilterLabel() {
@@ -639,12 +750,21 @@
             ? job.skills.map((s) => `<span class="skill-chip">${escapeHtml(s)}</span>`).join("")
             : '<span class="dim">No taxonomy skills detected</span>';
 
+          const coStats = (state.data.company_stats || {})[job.company];
+          const coStatsHtml = coStats
+            ? `<div class="company-health ${coStats.pct_stale_60d >= 50 ? "warn" : ""}">
+                 <strong>Company stats (${escapeHtml(job.company)}):</strong>
+                 ${coStats.total_open} open &bull; median age ${formatAgePlain(coStats.median_age_days)} &bull; ${coStats.pct_stale_60d}% stale &gt;60d
+               </div>`
+            : "";
+
           detailRow = `
             <tr class="detail-row">
               <td colspan="6">
                 <div class="detail-panel">
                   <div class="detail-section">
                     <h4>Ghost &amp; Scam Risk Breakdown (${job.ghost_score}/100 · ${escapeHtml(job.risk_tier)})</h4>
+                    ${coStatsHtml}
                     ${reasonsHtml}
                   </div>
                   <div class="detail-section">
@@ -654,6 +774,7 @@
                     <div class="meta-grid">
                       <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
                       <div><span class="lbl">Location Bucket</span>${escapeHtml(job.location_bucket)}</div>
+                      <div><span class="lbl">Age Open</span><span class="mono">${escapeHtml(formatAgePlain(job.days_open))}</span></div>
                       <div><span class="lbl">First Seen</span>${formatShortDate(job.first_seen_at)}</div>
                       <div><span class="lbl">Last Seen</span>${formatShortDate(job.last_seen_at)}</div>
                       <div><span class="lbl">Repost Count</span><span class="mono">${job.repost_count}</span></div>
@@ -674,6 +795,12 @@
           `;
         }
 
+        const sm = computeSkillMatch(job);
+        const matchBadge =
+          sm.total > 0
+            ? `<span class="match-badge ${sm.ratio >= 0.66 ? "match-high" : sm.ratio >= 0.33 ? "match-mid" : "match-low"}">${sm.matched}/${sm.total} match</span>`
+            : "";
+
         const jobStatus = getJobStatus(job);
         const rowClass = [
           job.location_bucket === "San Antonio, TX"
@@ -689,7 +816,7 @@
         return `
           <tr class="job-row ${rowClass} ${isExpanded ? "expanded" : ""}" data-uid="${escapeHtml(job.job_uid)}">
             <td>
-              <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}</div>
+              <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}${matchBadge}</div>
               <div class="job-sub">${escapeHtml(job.company)} · ${levelTag(job.experience_level)}${repostTag}</div>
               <div class="status-actions">
                 <button type="button" class="act-pill ${jobStatus === "saved" ? "active-saved" : ""}" data-action="saved" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "saved" ? "★ Saved" : "Save"}</button>
@@ -703,7 +830,7 @@
               <div class="job-sub">${escapeHtml(job.source)}</div>
             </td>
             <td class="mono">${formatSalaryRange(job)}</td>
-            <td class="mono">${job.days_open}d</td>
+            <td class="mono">${formatAge(job.days_open)}</td>
             <td>
               <span class="score-pill tier-${escapeHtml(job.risk_tier)}">
                 ${job.ghost_score} · ${escapeHtml(job.risk_tier)}
@@ -791,6 +918,22 @@
       renderAll();
     });
 
+    const mySkillsInput = el("my-skills-input");
+    mySkillsInput.value = state.mySkillsRaw;
+    mySkillsInput.addEventListener("input", (e) => {
+      saveMySkills(e.target.value);
+      renderAll();
+    });
+
+    const sortSelect = el("sort-select");
+    sortSelect.value = `${state.sortBy}:${state.sortDir}`;
+    sortSelect.addEventListener("change", (e) => {
+      const [key, dir] = e.target.value.split(":");
+      state.sortBy = key;
+      state.sortDir = dir || "desc";
+      renderAll();
+    });
+
     el("reset-btn").addEventListener("click", () => {
       state.role = "ALL";
       state.level = "ALL";
@@ -807,6 +950,7 @@
       el("level-filter").value = "ALL";
       el("loc-filter").value = "ALL";
       el("status-filter").value = "ACTIVE";
+      el("sort-select").value = "ghost_score:desc";
       el("score-filter").value = "100";
       el("score-val").textContent = "100";
       el("search-input").value = "";
@@ -859,6 +1003,7 @@
     try {
       state.data = await loadData();
       loadStatuses();
+      loadMySkills();
       renderHeader();
       renderTopPicks();
       renderQualitySummary();
