@@ -55,9 +55,46 @@ def test_stale_reposted_missing_salary_accumulates_expected_points():
     score, tier, reasons = score_job(job)
     codes = {r.code for r in reasons}
     assert {"age_chronic", "exact_repost", "missing_salary"}.issubset(codes)
-    # 35 (age > 90) + 36 (2 * 18 repost) + 12 (missing salary) = 83
-    assert score == 83
+    # 38 (age 90-179d) + 36 (2 * 18 repost) + 12 (missing salary) = 86
+    assert score == 86
     assert tier == "High"
+
+
+def test_aging_tiers_evergreen_60_90_180():
+    base = {
+        "job_uid": "age-test",
+        "title": "Data Scientist",
+        "company": "Snowflake",
+        "url": "https://jobs.ashbyhq.com/snowflake/1",
+        "repost_count": 0,
+        "salary_min": 180000,
+        "salary_max": 220000,
+        "description": (
+            "Join our team of 6 scientists building forecasting models in Python, SQL, PyTorch, "
+            "Snowflake, and dbt on AWS. Report to the Director of Data Science and collaborate with "
+            "product stakeholders on A/B testing, KPI dashboards, and quarterly roadmap reviews. "
+            "Strong foundation in statistics, Docker, Git, CI/CD, and data quality monitoring. "
+            "First 60 days focused on pipeline latency benchmarks and experiment tooling across "
+            "BigQuery and PostgreSQL. Strong documentation skills and cross-functional mentorship "
+            "habits are valued across our distributed engineering team. Benefits include 401k, "
+            "equity, bonus, health insurance, dental, vision, and generous PTO."
+        ),
+    }
+
+    s65, t65, r65 = score_job({**base, "days_open": 65})
+    assert s65 == 28
+    assert t65 == "Moderate"
+    assert any("Evergreen Risk (60d+)" in r.explanation for r in r65)
+
+    s120, t120, r120 = score_job({**base, "days_open": 120})
+    assert s120 == 38
+    assert t120 == "Moderate"
+    assert any("Stale / Likely Evergreen (90d+)" in r.explanation for r in r120)
+
+    s278, t278, r278 = score_job({**base, "days_open": 278})
+    assert s278 == 52
+    assert t278 == "Elevated"
+    assert any("Chronic Evergreen (180d+)" in r.explanation for r in r278)
 
 
 def test_entry_level_trap_and_boilerplate_detected():

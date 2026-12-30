@@ -12,9 +12,11 @@ ExperienceLevel = str  # "Entry / New Grad" | "Mid" | "Senior"
 
 _ENTRY_TITLE_RE = re.compile(
     r"\b(?:intern(?:ship)?|co-?op|new\s+grad(?:uate)?|entry[\s-]?level|junior|jr\.?|associate|"
-    r"early[\s-]?career|university\s+grad(?:uate)?|campus|apprentice|level\s*i\b|\bi\b(?:\s*[-,]|$))\b",
+    r"early[\s-]?career|university\s+grad(?:uate)?|campus|apprentice|level\s*i\b|\bengineer\s+i\b|"
+    r"\bscientist\s+i\b|\banalyst\s+i\b|\bdeveloper\s+i\b)\b",
     re.IGNORECASE,
 )
+_MID_LEVEL_NUM_RE = re.compile(r"\b(?:engineer|scientist|analyst|developer)\s+(?:ii|2)\b", re.IGNORECASE)
 _SENIOR_TITLE_RE = re.compile(
     r"\b(?:senior|sr\.?|staff|principal|lead|manager|director|vp|vice\s+president|head\s+of|"
     r"architect|distinguished|fellow|executive|chief|team\s+lead|tech\s+lead|iii|iv|v)\b",
@@ -34,6 +36,8 @@ def classify_experience_level(title: str, description: str = "") -> ExperienceLe
         return "Senior"
     if _ENTRY_TITLE_RE.search(t):
         return "Entry / New Grad"
+    if _MID_LEVEL_NUM_RE.search(t):
+        return "Mid"
 
     # Fall back to explicit minimum years mentioned in the description
     years_found = [int(m.group(1)) for m in _YEARS_REQ_RE.finditer(description or "") if 0 < int(m.group(1)) <= 20]
@@ -48,15 +52,15 @@ def classify_experience_level(title: str, description: str = "") -> ExperienceLe
 
 
 class JobFilter:
-    """Filters job titles into DA/DE/DS/AE role families and applies location toggles."""
+    """Filters job titles into DA/DE/DS/AE/CS role families and applies location toggles."""
 
     def __init__(self, config: dict[str, Any]) -> None:
         roles_cfg = config.get("roles", {})
         self.include_families: set[str] = set(
-            roles_cfg.get("include_families", ["DA", "DE", "DS", "AE"])
+            roles_cfg.get("include_families", ["DA", "DE", "DS", "AE", "CS"])
         )
         self.role_patterns: dict[RoleFamily, list[re.Pattern[str]]] = {}
-        for family in ("AE", "DE", "DS", "DA"):
+        for family in ("AE", "DE", "DS", "DA", "CS"):
             patterns = roles_cfg.get("patterns", {}).get(family, [])
             self.role_patterns[family] = [re.compile(p, re.IGNORECASE) for p in patterns]
 
@@ -75,7 +79,7 @@ class JobFilter:
                     self.active_location_patterns.append(re.compile(pat, re.IGNORECASE))
 
     def classify_role(self, title: str) -> RoleFamily | None:
-        """Return the matching role family (DA/DE/DS/AE), or None if not a target role."""
+        """Return the matching role family (DA/DE/DS/AE/CS), or None if not a target role."""
         cleaned = (title or "").strip()
         if not cleaned:
             return None
@@ -83,8 +87,8 @@ class JobFilter:
             if pat.search(cleaned):
                 return None
 
-        # Check AE before DE/DA because "analytics engineer" / "data analytics engineer" is specific.
-        for family in ("AE", "DE", "DS", "DA"):
+        # Check specialized data families before general CS/SWE.
+        for family in ("AE", "DE", "DS", "DA", "CS"):
             if family not in self.include_families:
                 continue
             for pat in self.role_patterns.get(family, []):

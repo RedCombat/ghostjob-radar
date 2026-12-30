@@ -257,28 +257,48 @@ def score_job(
     url = str(data.get("url") or "")
     contact_email = str(data.get("contact_email") or "").strip().lower()
 
-    # 1. Age / staleness
+    # 1. Age / staleness / evergreen tiers
     stale_days = int(age_cfg.get("stale_days", 30))
     very_stale_days = int(age_cfg.get("very_stale_days", 60))
     chronic_days = int(age_cfg.get("chronic_days", 90))
-    if days_open > chronic_days:
+    evergreen_180_days = int(age_cfg.get("evergreen_180_days", 180))
+    if days_open >= evergreen_180_days:
+        reasons.append(
+            RiskReason(
+                code="age_evergreen_180",
+                category="age",
+                points=int(w.get("age_evergreen_180", 52)),
+                severity="high",
+                explanation=(
+                    f"Chronic Evergreen (180d+): Open for {days_open} days; may be evergreen or "
+                    f"backfilled rather than actively urgent."
+                ),
+            )
+        )
+    elif days_open >= chronic_days:
         reasons.append(
             RiskReason(
                 code="age_chronic",
                 category="age",
-                points=int(w.get("age_chronic", 35)),
+                points=int(w.get("age_chronic", 38)),
                 severity="high",
-                explanation=f"Open for {days_open} days (>{chronic_days}d threshold); strong evergreen/ghost signal.",
+                explanation=(
+                    f"Stale / Likely Evergreen (90d+): Open for {days_open} days; strong "
+                    f"evergreen/ghost signal."
+                ),
             )
         )
-    elif days_open > very_stale_days:
+    elif days_open >= very_stale_days:
         reasons.append(
             RiskReason(
                 code="age_very_stale",
                 category="age",
                 points=int(w.get("age_very_stale", 28)),
                 severity="high",
-                explanation=f"Open for {days_open} days (>{very_stale_days}d threshold); likely stale or slow backfill.",
+                explanation=(
+                    f"Evergreen Risk (60d+): Open for {days_open} days; likely slow backfill or "
+                    f"evergreen pipeline."
+                ),
             )
         )
     elif days_open > stale_days:

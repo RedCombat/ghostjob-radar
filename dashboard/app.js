@@ -12,7 +12,12 @@
     sortDir: "desc",
     expandedUid: null,
     skillMetric: "count", // "count" | "pct"
+    picksScope: "all",    // "all" (All CS Roles) | "data" (DA/DE/DS/AE)
+    picksIncludeSenior: false,
   };
+
+  const SENIOR_GUARD_RE = /\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b/i;
+  const DATA_ROLES = new Set(["DA", "DE", "DS", "AE"]);
 
   const ROLE_COLORS = {
     DA: "#38bdf8",
@@ -362,12 +367,51 @@
     return `<span class="${cls}">${escapeHtml(lv)}</span>`;
   }
 
+  function getTopPicks() {
+    const locRank = { "San Antonio, TX": 0, Remote: 1, Texas: 2, Other: 3 };
+    const expRank = { "Entry / New Grad": 0, Mid: 1, Senior: 2 };
+
+    const candidates = (state.data?.jobs || []).filter((job) => {
+      if (state.picksScope === "data" && !DATA_ROLES.has(job.role_family)) return false;
+      if (!state.picksIncludeSenior) {
+        if ((job.experience_level || "Mid") === "Senior") return false;
+        if (SENIOR_GUARD_RE.test(job.title || "")) return false;
+      }
+      return true;
+    });
+
+    candidates.sort((a, b) => {
+      const ea = expRank[a.experience_level || "Mid"] ?? 2;
+      const eb = expRank[b.experience_level || "Mid"] ?? 2;
+      if (ea !== eb) return ea - eb;
+
+      const la = locRank[a.location_bucket] ?? 3;
+      const lb = locRank[b.location_bucket] ?? 3;
+      if (la !== lb) return la - lb;
+
+      if (a.ghost_score !== b.ghost_score) return a.ghost_score - b.ghost_score;
+      return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
+    });
+
+    const picked = [];
+    const seenCompanies = new Set();
+    for (const job of candidates) {
+      const co = String(job.company || "").trim().toLowerCase();
+      if (seenCompanies.has(co)) continue;
+      seenCompanies.add(co);
+      picked.push(job);
+      if (picked.length >= 10) break;
+    }
+    return picked;
+  }
+
   function renderTopPicks() {
     const grid = el("top-picks-grid");
-    const picks = (state.data.top_picks || []).slice(0, 10);
+    const picks = getTopPicks();
     el("picks-count").textContent = `${picks.length} Picks`;
     if (!picks.length) {
-      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">No top picks available yet.</div>';
+      grid.innerHTML =
+        '<div class="empty-state" style="grid-column:1/-1;">No matching early-career postings yet. Try toggling "Include Senior" or switching to "All CS Roles".</div>';
       return;
     }
     grid.innerHTML = picks
@@ -656,6 +700,20 @@
         }
         renderAll();
       });
+    });
+
+    document.querySelectorAll(".picks-scope-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".picks-scope-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.picksScope = btn.dataset.scope;
+        renderTopPicks();
+      });
+    });
+
+    el("picks-include-senior").addEventListener("change", (e) => {
+      state.picksIncludeSenior = Boolean(e.target.checked);
+      renderTopPicks();
     });
 
     document.querySelectorAll(".metric-btn").forEach((btn) => {

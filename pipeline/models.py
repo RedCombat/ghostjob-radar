@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-RoleFamily = Literal["DA", "DE", "DS", "AE"]
+RoleFamily = Literal["DA", "DE", "DS", "AE", "CS"]
 RiskTier = Literal["Low", "Moderate", "Elevated", "High"]
 
 

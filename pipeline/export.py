@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +33,7 @@ def build_dashboard_payload(
     jobs_out: list[dict[str, Any]] = []
     salaries: list[float] = []
     fresh_low_risk = 0
-    role_counts: dict[str, int] = {"DA": 0, "DE": 0, "DS": 0, "AE": 0}
+    role_counts: dict[str, int] = {"DA": 0, "DE": 0, "DS": 0, "AE": 0, "CS": 0}
     tier_counts: dict[str, int] = {"Low": 0, "Moderate": 0, "Elevated": 0, "High": 0}
     source_counts: dict[str, int] = {}
 
@@ -101,19 +102,43 @@ def build_dashboard_payload(
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
         loc_counts[j["location_bucket"]] = loc_counts.get(j["location_bucket"], 0) + 1
 
-    # Rank Top 10 freshest, lowest-risk picks prioritizing San Antonio > Remote > Texas,
-    # and slightly favoring Entry/Mid roles for CS/data job hunters.
+    # Rank Top 10 diverse (max 1 per company), excluding Senior/Staff/Principal/Lead/Director.
+    # Priority: Entry/New Grad > Mid, San Antonio > Remote > Texas, lowest ghost risk, freshest.
     loc_rank = {"San Antonio, TX": 0, "Remote": 1, "Texas": 2, "Other": 3}
     exp_rank = {"Entry / New Grad": 0, "Mid": 1, "Senior": 2}
-    top_picks = sorted(
-        jobs_out,
-        key=lambda j: (
-            j["ghost_score"],
-            j["days_open"],
-            loc_rank.get(j["location_bucket"], 3),
-            exp_rank.get(j["experience_level"], 2),
-        ),
-    )[:10]
+    senior_guard_re = re.compile(
+        r"\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b",
+        re.IGNORECASE,
+    )
+
+    def _select_diverse_top(pool: list[dict[str, Any]], limit: int = 10) -> list[dict[str, Any]]:
+        candidates = [
+            j
+            for j in pool
+            if j["experience_level"] != "Senior" and not senior_guard_re.search(j["title"])
+        ]
+        ordered = sorted(
+            candidates,
+            key=lambda j: (
+                exp_rank.get(j["experience_level"], 2),
+                loc_rank.get(j["location_bucket"], 3),
+                j["ghost_score"],
+                j["days_open"],
+            ),
+        )
+        picked: list[dict[str, Any]] = []
+        seen_companies: set[str] = set()
+        for job in ordered:
+            co = job["company"].strip().lower()
+            if co in seen_companies:
+                continue
+            seen_companies.add(co)
+            picked.append(job)
+            if len(picked) >= limit:
+                break
+        return picked
+
+    top_picks = _select_diverse_top(jobs_out, limit=10)
 
     skills_matrix = aggregate_skills_by_role(
         jobs_out,

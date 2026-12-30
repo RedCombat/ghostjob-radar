@@ -12,6 +12,7 @@ roles:
     - DE  # Data Engineer
     - DS  # Data Scientist
     - AE  # Analytics Engineer
+    - CS  # CS / SWE (Software, Systems, Cloud/DevOps, Security, QA/SDET, Solutions)
   patterns:
     AE:
       - '\banalytics\s+engineer\b'
@@ -52,12 +53,33 @@ roles:
       - '\bsql\s+analyst\b'
       - '\bdecision\s+analyst\b'
       - '\bbusiness\s+analyst\b.*\bdata\b'
+    CS:
+      - '\bsoftware\s+(?:engineer|developer)\b'
+      - '\b(?:backend|back[\s-]?end|front[\s-]?end|frontend|full[\s-]?stack|fullstack)\s+(?:engineer|developer)\b'
+      - '\bsystems?\s+(?:engineer|developer|administrator)\b'
+      - '\b(?:cloud|devops|devsecops|platform|infrastructure|release|build)\s+engineer\b'
+      - '\bsite\s+reliability\s+engineer\b'
+      - '\bsre\b'
+      - '\b(?:cybersecurity|security|infosec|application\s+security|cloud\s+security|network\s+security)\s+(?:engineer|analyst)\b'
+      - '\bsoc\s+analyst\b'
+      - '\b(?:qa|quality\s+assurance|test|automation)\s+engineer\b'
+      - '\bsdet\b'
+      - '\b(?:solutions?|technical\s+support|customer|sales|implementation|forward\s+deployed)\s+engineer\b'
+      - '\b(?:embedded|firmware|mobile|ios|android|web)\s+(?:engineer|developer)\b'
+      - '\bapplication\s+developer\b'
+      - '\bcomputer\s+scientist\b'
+      - '\bit\s+(?:specialist|analyst|engineer)\b'
   exclude_title_keywords:
     - '\baccount\s+executive\b'
     - '\bsales\s+representative\b'
     - '\brecruiter\b'
     - '\bdata\s+entry\b'
     - '\bdata\s+center\s+technician\b'
+    - '\bfacilities\b'
+    - '\bmechanical\b'
+    - '\belectrical\b'
+    - '\bcivil\s+engineer\b'
+    - '\bconstruction\b'
 
 # Location filter toggles (when enabled=false, all locations pass through)
 locations:
@@ -283,6 +305,7 @@ scoring:
     stale_days: 30
     very_stale_days: 60
     chronic_days: 90
+    evergreen_180_days: 180
   repost:
     tfidf_same_company_threshold: 0.85
     tfidf_cross_company_threshold: 0.92
@@ -290,7 +313,8 @@ scoring:
   weights:
     age_stale: 18
     age_very_stale: 28
-    age_chronic: 35
+    age_chronic: 38
+    age_evergreen_180: 52
     exact_repost_per_count: 18
     exact_repost_cap: 36
     near_dup_same_company: 20

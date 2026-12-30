@@ -61,10 +61,20 @@
     <section class="card picks-card" aria-label="Top 10 Picks">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Top 10 Freshest Low-Risk Picks — San Antonio, TX · Texas · Remote US</h2>
-          <p class="card-subtitle">Ranked by lowest ghost risk, freshness, priority location (SA &gt; Remote &gt; TX), and Entry/Mid accessibility</p>
+          <h2 class="card-title">Top 10 Picks — New-Grad &amp; Early-Career (Max 1 per Company)</h2>
+          <p class="card-subtitle">Ranked by Entry/New Grad &gt; Mid, San Antonio &gt; Remote US &gt; Texas, lowest ghost risk, freshest</p>
         </div>
-        <span id="picks-count" class="pill pill-live">Top 10</span>
+        <div class="picks-controls">
+          <div class="segmented" role="group" aria-label="Top 10 role scope">
+            <button class="picks-scope-btn active" data-scope="all">All CS Roles</button>
+            <button class="picks-scope-btn" data-scope="data">Data Roles</button>
+          </div>
+          <label class="toggle-pill" title="Include Senior, Staff, Principal, Lead, and Director roles in Top 10">
+            <input id="picks-include-senior" type="checkbox" />
+            <span>Include Senior</span>
+          </label>
+          <span id="picks-count" class="pill pill-live">Top 10</span>
+        </div>
       </div>
       <div id="top-picks-grid" class="picks-grid"></div>
     </section>
@@ -139,6 +149,7 @@
           <button class="role-btn" data-role="DE">DE</button>
           <button class="role-btn" data-role="DS">DS</button>
           <button class="role-btn" data-role="AE">AE</button>
+          <button class="role-btn" data-role="CS">CS / SWE</button>
         </div>
 
         <div class="filter-group">

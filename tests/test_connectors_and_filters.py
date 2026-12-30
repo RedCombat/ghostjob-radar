@@ -29,6 +29,12 @@ def test_role_classifier_maps_target_families_and_excludes_noise():
     assert jf.classify_role("Product Analyst") == "DA"
     assert jf.classify_role("Business Intelligence Analyst") == "DA"
     assert jf.classify_role("Analytics Engineer") == "AE"
+    assert jf.classify_role("Software Engineer, Backend") == "CS"
+    assert jf.classify_role("Full-Stack Developer") == "CS"
+    assert jf.classify_role("Site Reliability Engineer") == "CS"
+    assert jf.classify_role("Cybersecurity Analyst") == "CS"
+    assert jf.classify_role("QA Automation Engineer") == "CS"
+    assert jf.classify_role("Solutions Engineer") == "CS"
     assert jf.classify_role("Data Entry Clerk") is None
     assert jf.classify_role("Enterprise Account Executive") is None
 
@@ -162,7 +168,43 @@ def test_classify_experience_level_buckets():
     assert classify_experience_level("Staff Machine Learning Engineer") == "Senior"
     assert classify_experience_level("Data Analyst", "Requires 6+ years of experience.") == "Senior"
     assert classify_experience_level("Data Analyst", "Requires 1-2 years of SQL experience.") == "Entry / New Grad"
+    assert classify_experience_level("Machine Learning Engineer II, Responsible AI", "Requires 2+ years experience.") == "Mid"
     assert classify_experience_level("Data Engineer", "Requires 3+ years of Python and SQL.") == "Mid"
+
+
+def test_top_picks_enforces_company_diversity_and_excludes_senior():
+    from pipeline.export import build_dashboard_payload
+    from pipeline.models import RawJobRecord
+    from pipeline.storage import JobStore
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    records = [
+        (RawJobRecord(source="greenhouse", source_job_id="r1", company="Reddit", title="Data Engineer", location="Remote US", is_remote=True, url="https://ex.com/r1", posted_at=now), "DE"),
+        (RawJobRecord(source="greenhouse", source_job_id="r2", company="Reddit", title="Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/r2", posted_at=now), "CS"),
+        (RawJobRecord(source="greenhouse", source_job_id="s1", company="Stripe", title="Staff Data Scientist", location="Remote US", is_remote=True, url="https://ex.com/s1", posted_at=now), "DS"),
+        (RawJobRecord(source="ashby", source_job_id="a1", company="Ramp", title="New Grad Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/a1", posted_at=now), "CS"),
+        (RawJobRecord(source="usajobs", source_job_id="u1", company="Air Force", title="Data Analyst", location="San Antonio, TX", is_remote=False, url="https://ex.com/u1", posted_at=now), "DA"),
+    ]
+    jf = JobFilter(_load_cfg())
+    with JobStore(":memory:") as store:
+        store.upsert_jobs(records, run_id="t1", now=now)
+        all_jobs = store.fetch_all_jobs()
+        for j in all_jobs:
+            j["experience_level"] = classify_experience_level(j["title"], j["description"])
+            j["ghost_score"] = 0
+            j["risk_tier"] = "Low"
+            j["risk_reasons"] = []
+            j["skills"] = []
+        store.update_enrichments(all_jobs)
+        payload = build_dashboard_payload(store, jf, mode="live")
+
+    picks = payload["top_picks"]
+    companies = [p["company"] for p in picks]
+    assert len(companies) == len(set(companies))  # max 1 per company
+    assert all("Staff" not in p["title"] for p in picks)
+    assert picks[0]["company"] == "Ramp"  # Entry/New Grad ranked ahead of Mid
+    assert picks[1]["location_bucket"] == "San Antonio, TX"  # SA ranked ahead of Remote for Mid
 
 
 def test_cli_defaults_to_live_mode():
