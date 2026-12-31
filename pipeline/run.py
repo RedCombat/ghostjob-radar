@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 
 from pipeline.connectors import build_connectors
 from pipeline.export import build_dashboard_payload, export_dashboard_data
-from pipeline.filters import JobFilter, classify_experience_level
+from pipeline.filters import JobFilter, extract_experience_info
 from pipeline.models import DataQualityReport, RawJobRecord
 from pipeline.quality import format_quality_summary, validate_raw_records
 from pipeline.seed import build_demo_records
@@ -256,7 +256,11 @@ def run_pipeline(
         all_jobs = store.fetch_all_jobs(active_only=True)
         for job in all_jobs:
             job["skills"] = extract_skills(f"{job['title']}\n{job['description']}")
-            job["experience_level"] = classify_experience_level(job["title"], job["description"])
+            exp_info = extract_experience_info(job["title"], job["description"])
+            job["experience_level"] = exp_info["experience_level"]
+            job["min_years_exp"] = exp_info["min_years_exp"]
+            job["exp_bucket"] = exp_info["exp_bucket"]
+            job["cohort_year"] = exp_info["cohort_year"]
         score_jobs(all_jobs, cfg.get("scoring", {}))
         store.update_enrichments(all_jobs)
 

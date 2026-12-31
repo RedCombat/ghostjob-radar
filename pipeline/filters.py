@@ -8,11 +8,24 @@ from typing import Any
 from pipeline.models import RoleFamily
 
 ExperienceLevel = str  # "Entry / New Grad" | "Mid" | "Senior"
+ExpBucket = str  # "First Job (0–1 yr)" | "Junior (1–2 yr)" | "Mid (3–4 yr)" | "Senior (5+ yr)" | "Unspecified"
+
+EXP_BUCKET_FIRST_JOB = "First Job (0–1 yr)"
+EXP_BUCKET_JUNIOR = "Junior (1–2 yr)"
+EXP_BUCKET_MID = "Mid (3–4 yr)"
+EXP_BUCKET_SENIOR = "Senior (5+ yr)"
+EXP_BUCKET_UNSPECIFIED = "Unspecified"
 
 _ENTRY_TITLE_RE = re.compile(
     r"\b(?:intern(?:ship)?|co-?op|new\s+grad(?:uate)?|entry[\s-]?level|junior|jr\.?|associate|"
     r"early[\s-]?career|university\s+grad(?:uate)?|campus|apprentice|level\s*i\b|\bengineer\s+i\b|"
     r"\bscientist\s+i\b|\banalyst\s+i\b|\bdeveloper\s+i\b)\b",
+    re.IGNORECASE,
+)
+_STRICT_ENTRY_TITLE_RE = re.compile(
+    r"\b(?:intern(?:ship)?|co-?op|new\s+grad(?:uate)?|entry[\s-]?level|junior|jr\.?|"
+    r"early[\s-]?career|university\s+grad(?:uate)?|campus|apprentice|level\s*i\b|"
+    r"\bengineer\s+i\b|\bscientist\s+i\b|\banalyst\s+i\b|\bdeveloper\s+i\b)\b",
     re.IGNORECASE,
 )
 _MID_LEVEL_NUM_RE = re.compile(
@@ -24,8 +37,94 @@ _SENIOR_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 _YEARS_REQ_RE = re.compile(
-    r"\b(\d{1,2})\s*(?:\+|-\s*\d{1,2}|to\s*\d{1,2})?\s*\+?\s*years?(?:\s+of)?\s+"
+    r"\b(\d{1,2})\s*(?:\+|[-–—]\s*\d{1,2}|to\s*\d{1,2})?\s*\+?\s*years?(?:\s+of)?\s+"
     r"(?:[\w/+-]+\s+){0,2}experience",
+    re.IGNORECASE,
+)
+
+# Capture structured years-of-experience requirements (single number or range like "3-5+ years").
+_STRUCTURED_YEARS_RE = re.compile(
+    r"(?<!\w)(\d{1,2})\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*years?(?:\s+of)?\s+"
+    r"(?:"
+    r"(?:[\w/+#.-]+\s+){0,3}experience"
+    r"|in\s+(?:a\s+|an\s+|the\s+)?(?:software|engineering|data|analytics|ml|technical|related|similar|production|industry|professional|commercial|full[\s-]?time)"
+    r"|for\s+(?:ph\.?d|master|bachelor|bs|ba|ms|m\.s\.|b\.s\.)"
+    r")",
+    re.IGNORECASE,
+)
+
+# Match "OR 2+ years ... in lieu of a degree" so degree-eligible roles aren't bumped up.
+_IN_LIEU_OF_DEGREE_RE = re.compile(
+    r"(?:;\s*|\b)(?:or\s+)?\d{1,2}\s*(?:[-–—to]+\s*\d{1,2})?\s*\+?\s*years?[^.;\n]{0,90}?"
+    r"in\s+lieu\s+of\s+(?:a\s+)?(?:bachelor|bs|ba|degree|college|university|education)",
+    re.IGNORECASE,
+)
+
+# Clauses that describe historical/company age or non-requirement mentions to skip
+_NON_REQ_BEFORE_RE = re.compile(
+    r"(?:over\s+the\s+past|in\s+the\s+last|past|last|nearly|almost|more\s+than|for\s+over|"
+    r"celebrating|founded|with\s+over)\s*$",
+    re.IGNORECASE,
+)
+_OPTIONAL_AFTER_RE = re.compile(
+    r"^\s*(?:\([^)]*prefer[^)]*\)|is\s+a\s+plus|a\s+plus|preferred|bonus|nice\s+to\s+have|"
+    r"ago|in\s+the\s+making|of\s+growth|of\s+innovation|of\s+history)",
+    re.IGNORECASE,
+)
+_OPTIONAL_BEFORE_RE = re.compile(
+    r"(?:preferred|bonus|nice\s+to\s+have|plus)\s*[:,-]?\s*$",
+    re.IGNORECASE,
+)
+_ACADEMIC_ONLY_AFTER_RE = re.compile(
+    r"^\s*(?:of\s+)?(?:academic|school|college|university|coursework|classroom|student)\b",
+    re.IGNORECASE,
+)
+
+# Explicit First-Job / 0-year signals in title or description
+_FIRST_JOB_SIGNAL_RE = re.compile(
+    r"\b(?:"
+    r"0\s*(?:[-–—]|to)\s*1\s*\+?\s*years?|"
+    r"0\s*\+?\s*years?(?:\s+of)?\s+(?:[\w/+-]+\s+){0,2}experience|"
+    r"zero\s+years?(?:\s+of)?\s+experience|"
+    r"no\s+(?:prior|previous|formal|professional|full[\s-]?time|industry)\s+(?:work\s+|industry\s+)?experience|"
+    r"no\s+experience\s+(?:required|necessary|needed)|"
+    r"new\s+grad(?:uate)?s?|"
+    r"university\s+grad(?:uate)?s?|"
+    r"recent\s+(?:college\s+|university\s+)?grad(?:uate)?s?|"
+    r"early[\s-]?career|"
+    r"entry[\s-]?level|"
+    r"academic(?:\s+or\s+|\s*/\s*|\s+and\s+)personal\s+projects?|"
+    r"personal\s+projects?|"
+    r"school\s+projects?|"
+    r"class\s+projects?|"
+    r"academic\s+projects?|"
+    r"capstone\s+projects?|"
+    r"relevant\s+coursework|"
+    r"internship\s+or\s+research\s+experience"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Detect 2026 / 2027 new-grad cohort year labels
+_COHORT_YEAR_TITLE_RE = re.compile(r"\b(2026|2027)\b")
+_COHORT_YEAR_DESC_RE = re.compile(
+    r"(?:graduat(?:e|ing)\s+(?:in|by|between|from)\s+(?:(?:spring|summer|fall|winter|may|june|december|dec|august|aug)\s+)?(2026|2027)"
+    r"|class\s+of\s+(2026|2027)"
+    r"|new\s+grad(?:uate)?\s*[\(\[-–—]?\s*(2026|2027)"
+    r"|(2026|2027)\s+new\s+grad(?:uate)?)",
+    re.IGNORECASE,
+)
+
+# Detect PhD/Master's/Bachelor's tiered statements like "1-4+ years for PhDs or 3-5+ years for Master's"
+# or "3+ years of applied ML experience (Master's), OR 1+ year of applied ML experience (PhD)".
+_DEGREE_EXPERIENCE_RE = re.compile(
+    r"(\d{1,2})\s*(?:(?:[-–—]|to)\s*(\d{1,2}))?\s*\+?\s*years?"
+    r"(?:(?![.;,\n]|\bor\b).){0,55}?"
+    r"\b(ph\.?d|master|m\.?s\.?|bachelor|b\.?s\.?)\b",
+    re.IGNORECASE,
+)
+_PHD_TIER_AFTER_RE = re.compile(
+    r"^\s*(?:\([^)]*ph\.?d[^)]*\)|for\s+(?:a\s+)?ph\.?d|with\s+(?:a\s+)?ph\.?d)",
     re.IGNORECASE,
 )
 
@@ -121,29 +220,179 @@ def classify_work_mode(location: str, is_remote: bool = False) -> str:
     return "On-site"
 
 
+def extract_cohort_year(title: str, description: str = "") -> str | None:
+    """Return '2026' or '2027' if the role is explicitly a 2026/2027 new-grad cohort."""
+    t = (title or "").strip()
+    m = _COHORT_YEAR_TITLE_RE.search(t)
+    if m:
+        return m.group(1)
+    dm = _COHORT_YEAR_DESC_RE.search(description or "")
+    if dm:
+        for grp in dm.groups():
+            if grp:
+                return grp
+    return None
+
+
+def _parse_required_years_candidates(description: str) -> list[tuple[int, int | None]]:
+    """Return list of (min_years, max_years_or_none) industry experience requirements."""
+    if not description:
+        return []
+
+    # Strip "OR X+ years ... in lieu of a degree" clauses so Bachelor's grads aren't excluded.
+    cleaned = _IN_LIEU_OF_DEGREE_RE.sub(" ", description)
+    candidates: list[tuple[int, int | None]] = []
+    non_phd_candidates: list[tuple[int, int | None]] = []
+
+    for m in _STRUCTURED_YEARS_RE.finditer(cleaned):
+        start, end = m.span()
+        before = cleaned[max(0, start - 32) : start]
+        after = cleaned[end : min(len(cleaned), end + 36)]
+
+        # Skip non-requirement company history / optional / academic-only clauses
+        if _NON_REQ_BEFORE_RE.search(before):
+            continue
+        if _OPTIONAL_BEFORE_RE.search(before):
+            continue
+        if _OPTIONAL_AFTER_RE.search(after):
+            continue
+        if _ACADEMIC_ONLY_AFTER_RE.search(after):
+            continue
+
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else None
+        if lo > 20 or (hi is not None and hi > 25):
+            continue
+        if hi is not None and hi < lo:
+            lo, hi = hi, lo
+        pair = (0, 0) if (lo == 0 and hi is None) else (lo, hi)
+        candidates.append(pair)
+        if not _PHD_TIER_AFTER_RE.search(after):
+            non_phd_candidates.append(pair)
+
+    # Prefer non-PhD-only requirements when both exist (e.g. "5+ yrs BS, 3+ yrs MS, 1+ yr PhD")
+    if non_phd_candidates:
+        candidates = non_phd_candidates
+
+    # Handle PhD/Master's tiered statements like "1-4+ years for PhDs or 3-5+ years for Master's"
+    # or "3+ years of applied ML experience (Master's)".
+    for dm in _DEGREE_EXPERIENCE_RE.finditer(cleaned):
+        deg_tok = dm.group(3).lower()
+        lo = int(dm.group(1))
+        hi = int(dm.group(2)) if dm.group(2) else None
+        if lo > 20 or (hi is not None and hi > 25):
+            continue
+        if deg_tok.startswith("ph"):
+            continue
+        candidates.append((lo, hi))
+
+    return candidates
+
+
+def extract_experience_info(title: str, description: str = "") -> dict[str, Any]:
+    """Extract required years of experience, normalized exp_bucket, cohort year, and legacy level.
+
+    Rules:
+    - Returns min_years_exp (int | None), exp_bucket, experience_level, cohort_year.
+    - Buckets:
+      'First Job (0–1 yr)' | 'Junior (1–2 yr)' | 'Mid (3–4 yr)' | 'Senior (5+ yr)' | 'Unspecified'
+    - Treats '0 years', 'new grad', 'university graduate', 'early career', 'no prior experience',
+      'entry level', and 'academic/personal projects' as 'First Job (0–1 yr)' unless the
+      description explicitly requires 3+ years of full-time/industry experience.
+    - Overrides title-based Entry / New Grad badge whenever description requires 3+ years.
+    """
+    t = (title or "").strip()
+    desc = description or ""
+    cohort_year = extract_cohort_year(t, desc)
+    is_senior_title = bool(_SENIOR_TITLE_RE.search(t))
+    is_entry_title = bool(_ENTRY_TITLE_RE.search(t))
+    is_strict_entry_title = bool(_STRICT_ENTRY_TITLE_RE.search(t))
+    is_mid_num_title = bool(_MID_LEVEL_NUM_RE.search(t))
+
+    pairs = _parse_required_years_candidates(desc)
+    positive_los = [lo for lo, _ in pairs if lo > 0]
+    has_zero_explicit = any(lo == 0 for lo, _ in pairs)
+    has_first_job_signal = bool(
+        _FIRST_JOB_SIGNAL_RE.search(t) or _FIRST_JOB_SIGNAL_RE.search(desc)
+    )
+
+    # Determine min_years_exp (integer or None if unspecified)
+    min_years_exp: int | None
+    if positive_los:
+        # Check for "1-4+ years for PhDs or 3-5+ years for Master's" style trap:
+        # if any BS/MS-level requirement has lo >= 3 while another lower one is PhD-only,
+        # prefer the minimum among non-zero parsed values unless all pairs show >= 3.
+        non_phd_min = None
+        for dm in _DEGREE_EXPERIENCE_RE.finditer(_IN_LIEU_OF_DEGREE_RE.sub(" ", desc)):
+            if not dm.group(3).lower().startswith("ph"):
+                lo_d = int(dm.group(1))
+                if 0 < lo_d <= 20:
+                    non_phd_min = lo_d if non_phd_min is None else min(non_phd_min, lo_d)
+        min_years_exp = non_phd_min if (non_phd_min is not None and non_phd_min >= 3) else min(positive_los)
+    elif has_zero_explicit or re.search(
+        r"\b(?:0\s*\+?\s*years?|zero\s+years?|no\s+(?:prior|previous|formal|professional|full[\s-]?time|industry)\s+(?:work\s+|industry\s+)?experience|no\s+experience\s+(?:required|necessary|needed))\b",
+        desc,
+        re.IGNORECASE,
+    ):
+        min_years_exp = 0
+    else:
+        min_years_exp = None
+
+    # Compute exp_bucket with strict description override for 3+ years
+    if min_years_exp is not None and min_years_exp >= 5:
+        exp_bucket = EXP_BUCKET_SENIOR
+    elif min_years_exp is not None and min_years_exp >= 3:
+        exp_bucket = EXP_BUCKET_SENIOR if is_senior_title else EXP_BUCKET_MID
+    elif is_senior_title:
+        exp_bucket = EXP_BUCKET_SENIOR
+    elif min_years_exp is not None:
+        if min_years_exp == 0:
+            exp_bucket = EXP_BUCKET_FIRST_JOB
+        elif min_years_exp == 1:
+            # "1-2 years" or "1-3 years" -> Junior (1–2 yr); "0-1" or "1 year" -> First Job (0–1 yr)
+            has_upper_2plus = any(lo == 1 and hi is not None and hi >= 2 for lo, hi in pairs)
+            if has_upper_2plus and not is_strict_entry_title and not has_first_job_signal:
+                exp_bucket = EXP_BUCKET_JUNIOR
+            elif has_upper_2plus and re.search(r"\b1\s*(?:[-–—]|to)\s*[23]\s*\+?\s*years?", desc, re.IGNORECASE) and not re.search(r"\b0\s*(?:[-–—]|to)\s*[12]\s*years?", desc, re.IGNORECASE):
+                exp_bucket = EXP_BUCKET_JUNIOR
+            else:
+                exp_bucket = EXP_BUCKET_FIRST_JOB
+        else:  # min_years_exp == 2
+            # "0-2 years" handled as First Job if explicitly stated; otherwise 2+ yrs -> Junior (1–2 yr)
+            if re.search(r"\b0\s*(?:[-–—]|to)\s*2\s*years?", desc, re.IGNORECASE):
+                exp_bucket = EXP_BUCKET_FIRST_JOB
+            else:
+                exp_bucket = EXP_BUCKET_JUNIOR
+    elif is_entry_title or has_first_job_signal:
+        exp_bucket = EXP_BUCKET_FIRST_JOB
+    elif is_mid_num_title:
+        exp_bucket = EXP_BUCKET_MID
+    else:
+        exp_bucket = EXP_BUCKET_UNSPECIFIED
+
+    # Override legacy Entry / New Grad label cleanly whenever description requires 3+ years
+    if exp_bucket == EXP_BUCKET_SENIOR:
+        experience_level: ExperienceLevel = "Senior"
+    elif exp_bucket == EXP_BUCKET_MID:
+        experience_level = "Mid"
+    elif exp_bucket == EXP_BUCKET_FIRST_JOB:
+        experience_level = "Entry / New Grad"
+    elif exp_bucket == EXP_BUCKET_JUNIOR:
+        experience_level = "Mid" if is_mid_num_title else "Entry / New Grad"
+    else:
+        experience_level = "Entry / New Grad" if is_entry_title else "Mid"
+
+    return {
+        "min_years_exp": min_years_exp,
+        "exp_bucket": exp_bucket,
+        "experience_level": experience_level,
+        "cohort_year": cohort_year,
+    }
+
+
 def classify_experience_level(title: str, description: str = "") -> ExperienceLevel:
     """Classify a posting as 'Entry / New Grad', 'Mid', or 'Senior'."""
-    t = (title or "").strip()
-    if _SENIOR_TITLE_RE.search(t):
-        return "Senior"
-    if _ENTRY_TITLE_RE.search(t):
-        return "Entry / New Grad"
-    if _MID_LEVEL_NUM_RE.search(t):
-        return "Mid"
-
-    years_found = [
-        int(m.group(1))
-        for m in _YEARS_REQ_RE.finditer(description or "")
-        if 0 < int(m.group(1)) <= 20
-    ]
-    if years_found:
-        min_years = min(years_found)
-        max_years = max(years_found)
-        if min_years >= 5 or max_years >= 7:
-            return "Senior"
-        if min_years <= 2 and max_years <= 2:
-            return "Entry / New Grad"
-    return "Mid"
+    return extract_experience_info(title, description)["experience_level"]
 
 
 def is_us_location(location: str, is_remote: bool = False) -> bool:

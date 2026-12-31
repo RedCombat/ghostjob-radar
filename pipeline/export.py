@@ -9,7 +9,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pipeline.filters import JobFilter, classify_work_mode
+from pipeline.filters import (
+    EXP_BUCKET_FIRST_JOB,
+    EXP_BUCKET_JUNIOR,
+    EXP_BUCKET_MID,
+    EXP_BUCKET_SENIOR,
+    EXP_BUCKET_UNSPECIFIED,
+    JobFilter,
+    classify_work_mode,
+    extract_experience_info,
+)
 from pipeline.geo import USGeocoder, export_us_cities_js
 from pipeline.storage import JobStore
 from scoring.skills import aggregate_skills_by_role
@@ -88,6 +97,17 @@ def build_dashboard_payload(
         lat, lon, city_label, geo_points = geo.geocode_location(loc_str)
 
         exp_level = job.get("experience_level") or "Mid"
+        exp_bucket = job.get("exp_bucket")
+        min_years_exp = job.get("min_years_exp")
+        cohort_year = job.get("cohort_year")
+        if not exp_bucket:
+            inferred = extract_experience_info(str(job.get("title") or ""), str(job.get("description") or ""))
+            exp_bucket = inferred["exp_bucket"]
+            if min_years_exp is None:
+                min_years_exp = inferred["min_years_exp"]
+            if not cohort_year:
+                cohort_year = inferred["cohort_year"]
+            exp_level = inferred["experience_level"]
         has_disclosed_salary = bool(
             (sal_max_ann is not None and sal_max_ann > 0)
             or (sal_mid is not None and float(sal_mid) > 0)
@@ -110,6 +130,9 @@ def build_dashboard_payload(
             "title": title_str,
             "role_family": role,
             "experience_level": exp_level,
+            "min_years_exp": min_years_exp,
+            "exp_bucket": exp_bucket,
+            "cohort_year": cohort_year,
             "is_intern_or_phd": is_intern_or_phd,
             "is_sales_eng": is_sales_eng,
             "has_disclosed_salary": has_disclosed_salary,
@@ -148,11 +171,20 @@ def build_dashboard_payload(
     median_salary = round(statistics.median(salaries)) if salaries else None
 
     exp_counts: dict[str, int] = {"Entry / New Grad": 0, "Mid": 0, "Senior": 0}
+    exp_bucket_counts: dict[str, int] = {
+        EXP_BUCKET_FIRST_JOB: 0,
+        EXP_BUCKET_JUNIOR: 0,
+        EXP_BUCKET_MID: 0,
+        EXP_BUCKET_SENIOR: 0,
+        EXP_BUCKET_UNSPECIFIED: 0,
+    }
     work_mode_counts: dict[str, int] = {"Remote": 0, "Hybrid": 0, "On-site": 0}
     geocoded_count = 0
     company_ages: dict[str, list[int]] = {}
     for j in jobs_out:
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
+        eb = j.get("exp_bucket") or EXP_BUCKET_UNSPECIFIED
+        exp_bucket_counts[eb] = exp_bucket_counts.get(eb, 0) + 1
         wm = j["work_mode"]
         work_mode_counts[wm] = work_mode_counts.get(wm, 0) + 1
         if j.get("lat") is not None and j.get("lon") is not None:
@@ -171,10 +203,9 @@ def build_dashboard_payload(
             "pct_stale_60d": round((stale_60 / total_open) * 100, 1) if total_open else 0.0,
         }
 
-    # Rank Top 10 diverse (max 1 per company), excluding Senior/Staff/Principal/Lead/Director,
-    # PhD/Internships, Sales Engineers, and risk > 35.
-    # Priority: Entry/New Grad > Mid -> low ghost risk -> freshness (days_open) -> mild boost for disclosed salary.
-    exp_rank = {"Entry / New Grad": 0, "Mid": 1, "Senior": 2}
+    # Rank Top 10 diverse (max 1 per company), defaulting strictly to First Job (0–1 yr),
+    # excluding Senior/Staff/Principal/Lead/Director, Mid (3+ yr), PhD/Internships, Sales Engineers, and risk > 35.
+    # Priority: actively hiring / immediate start (no future 2027+ cohort) -> lowest ghost_score -> freshness -> disclosed salary.
     senior_guard_re = re.compile(
         r"\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b",
         re.IGNORECASE,
@@ -184,7 +215,9 @@ def build_dashboard_payload(
         candidates = [
             j
             for j in pool
-            if j["experience_level"] != "Senior"
+            if j.get("exp_bucket") == EXP_BUCKET_FIRST_JOB
+            and j["experience_level"] != "Senior"
+            and (j.get("min_years_exp") is None or int(j["min_years_exp"]) < 3)
             and not senior_guard_re.search(j["title"])
             and not j.get("is_intern_or_phd", False)
             and not j.get("is_sales_eng", False)
@@ -193,7 +226,7 @@ def build_dashboard_payload(
         ordered = sorted(
             candidates,
             key=lambda j: (
-                exp_rank.get(j["experience_level"], 2),
+                1 if str(j.get("cohort_year") or "") >= "2027" else 0,
                 j["ghost_score"],
                 j["days_open"],
                 0 if j.get("has_disclosed_salary") else 1,
@@ -245,6 +278,7 @@ def build_dashboard_payload(
             "risk_tiers": tier_counts,
             "sources": source_counts,
             "experience_levels": exp_counts,
+            "exp_buckets": exp_bucket_counts,
             "work_modes": work_mode_counts,
         },
         "company_stats": company_stats,

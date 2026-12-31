@@ -12,7 +12,16 @@ from pipeline.connectors.greenhouse import GreenhouseConnector
 from pipeline.connectors.lever import LeverConnector
 from pipeline.connectors.remotive import RemotiveConnector
 from pipeline.connectors.usajobs import USAJobsConnector
-from pipeline.filters import JobFilter, classify_experience_level
+from pipeline.filters import (
+    EXP_BUCKET_FIRST_JOB,
+    EXP_BUCKET_JUNIOR,
+    EXP_BUCKET_MID,
+    EXP_BUCKET_SENIOR,
+    EXP_BUCKET_UNSPECIFIED,
+    JobFilter,
+    classify_experience_level,
+    extract_experience_info,
+)
 from pipeline.run import parse_args
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -229,6 +238,67 @@ def test_classify_experience_level_buckets():
     assert classify_experience_level("Data Engineer", "Requires 3+ years of Python and SQL.") == "Mid"
 
 
+def test_extract_experience_info_real_world_edge_cases():
+    # True 0-year / new grad / academic projects
+    ng = extract_experience_info("AI FDE - New Grad (2027)", "You will graduate by Spring 2027 with a CS degree.")
+    assert ng["exp_bucket"] == EXP_BUCKET_FIRST_JOB
+    assert ng["min_years_exp"] is None
+    assert ng["cohort_year"] == "2027"
+
+    z = extract_experience_info("Software Engineer", "0 years of experience required. Academic or personal projects welcome.")
+    assert z["exp_bucket"] == EXP_BUCKET_FIRST_JOB
+    assert z["min_years_exp"] == 0
+
+    np_exp = extract_experience_info("Data Analyst", "No prior experience needed; university graduate role.")
+    assert np_exp["exp_bucket"] == EXP_BUCKET_FIRST_JOB
+    assert np_exp["min_years_exp"] == 0
+
+    # Title says Entry/New Grad, description demands 3+ or 5+ years -> MUST override!
+    trap3 = extract_experience_info(
+        "Entry Level Software Engineer",
+        "Must have 3+ years of full-time industry experience building APIs.",
+    )
+    assert trap3["min_years_exp"] == 3
+    assert trap3["exp_bucket"] == EXP_BUCKET_MID
+    assert trap3["experience_level"] == "Mid"
+
+    trap5 = extract_experience_info(
+        "Junior Data Scientist",
+        "Requires minimum 5+ years of professional experience in ML.",
+    )
+    assert trap5["min_years_exp"] == 5
+    assert trap5["exp_bucket"] == EXP_BUCKET_SENIOR
+    assert trap5["experience_level"] == "Senior"
+
+    # Junior 2+ years bucketed distinctly from First Job (0–1 yr)
+    jr = extract_experience_info("Backend Software Engineer", "2+ years of experience building backend systems.")
+    assert jr["min_years_exp"] == 2
+    assert jr["exp_bucket"] == EXP_BUCKET_JUNIOR
+
+    # Degree-eligible "in lieu of a degree" clause doesn't inflate min_years_exp
+    lieu = extract_experience_info(
+        "Software Engineer, Hardware Test",
+        "Bachelor's degree in CS; OR 2+ years of professional experience in software development in lieu of a degree.",
+    )
+    assert lieu["min_years_exp"] is None
+    assert lieu["exp_bucket"] == EXP_BUCKET_UNSPECIFIED
+
+    # PhD/Master's tiered experience traps don't masquerade as 1 yr First Job
+    lyft = extract_experience_info(
+        "Data Scientist, Algorithms",
+        "1-4+ years of professional experience for PhDs or 3-5+ years for Master's in a Data Science role.",
+    )
+    assert lyft["min_years_exp"] == 3
+    assert lyft["exp_bucket"] == EXP_BUCKET_MID
+
+    twitch = extract_experience_info(
+        "Applied Scientist II, Community",
+        "5+ years of hands-on industry experience with applied ML\n3+ years of applied ML experience (Master's), OR\n1+ year of applied ML experience (PhD)",
+    )
+    assert twitch["min_years_exp"] is not None and twitch["min_years_exp"] >= 3
+    assert twitch["exp_bucket"] in {EXP_BUCKET_MID, EXP_BUCKET_SENIOR}
+
+
 def test_top_picks_enforces_company_diversity_and_excludes_senior():
     from pipeline.export import build_dashboard_payload
     from pipeline.models import RawJobRecord
@@ -237,14 +307,15 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
 
     now = datetime.now(timezone.utc)
     records = [
-        (RawJobRecord(source="greenhouse", source_job_id="r1", company="Reddit", title="Data Engineer", location="Remote US", is_remote=True, url="https://ex.com/r1", posted_at=now - timedelta(days=2)), "DE"),
-        (RawJobRecord(source="greenhouse", source_job_id="r2", company="Reddit", title="Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/r2", posted_at=now - timedelta(days=1)), "CS"),
+        (RawJobRecord(source="greenhouse", source_job_id="r1", company="Reddit", title="Data Engineer", location="Remote US", is_remote=True, url="https://ex.com/r1", description="3+ years of experience required.", posted_at=now - timedelta(days=2)), "DE"),
+        (RawJobRecord(source="greenhouse", source_job_id="r2", company="Reddit", title="Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/r2", description="2+ years of experience required.", posted_at=now - timedelta(days=1)), "CS"),
         (RawJobRecord(source="greenhouse", source_job_id="s1", company="Stripe", title="Staff Data Scientist", location="Remote US", is_remote=True, url="https://ex.com/s1", posted_at=now), "DS"),
         (RawJobRecord(source="greenhouse", source_job_id="i1", company="Instacart", title="ML Engineer, PhD Intern", location="Remote US", is_remote=True, url="https://ex.com/i1", posted_at=now), "DS"),
         (RawJobRecord(source="greenhouse", source_job_id="se1", company="DoorDash", title="Sales Engineer", location="Remote US", is_remote=True, url="https://ex.com/se1", posted_at=now), "CS"),
         (RawJobRecord(source="ashby", source_job_id="stale1", company="OldCo", title="Junior Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/stale1", posted_at=now), "CS"),
         (RawJobRecord(source="ashby", source_job_id="a1", company="Ramp", title="New Grad Software Engineer", location="New York, NY", is_remote=False, url="https://ex.com/a1", salary_min=85000, salary_max=95000, posted_at=now - timedelta(days=1)), "CS"),
         (RawJobRecord(source="ashby", source_job_id="a2", company="Linear", title="New Grad Data Engineer", location="San Francisco, CA", is_remote=False, url="https://ex.com/a2", salary_min=130000, salary_max=150000, posted_at=now - timedelta(days=4)), "DE"),
+        (RawJobRecord(source="ashby", source_job_id="a3", company="Databricks", title="New Grad Software Engineer (2027)", location="San Francisco, CA", is_remote=False, url="https://ex.com/a3", salary_min=140000, salary_max=160000, posted_at=now), "CS"),
         (RawJobRecord(source="usajobs", source_job_id="u1", company="Air Force", title="Data Analyst", location="San Antonio, TX", is_remote=False, url="https://ex.com/u1", posted_at=now - timedelta(days=5)), "DA"),
     ]
     jf = JobFilter(_load_cfg())
@@ -252,7 +323,11 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
         store.upsert_jobs(records, run_id="t1", now=now)
         all_jobs = store.fetch_all_jobs()
         for j in all_jobs:
-            j["experience_level"] = classify_experience_level(j["title"], j["description"])
+            info = extract_experience_info(j["title"], j["description"])
+            j["experience_level"] = info["experience_level"]
+            j["min_years_exp"] = info["min_years_exp"]
+            j["exp_bucket"] = info["exp_bucket"]
+            j["cohort_year"] = info["cohort_year"]
             if j["company"] == "OldCo":
                 j["ghost_score"] = 52
                 j["risk_tier"] = "Elevated"
@@ -267,18 +342,23 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     picks = payload["top_picks"]
     companies = [p["company"] for p in picks]
     assert len(companies) == len(set(companies))  # max 1 per company
+    assert all(p["exp_bucket"] == EXP_BUCKET_FIRST_JOB for p in picks)
     assert all("Staff" not in p["title"] for p in picks)
     assert all("PhD Intern" not in p["title"] for p in picks)
     assert all("Sales Engineer" not in p["title"] for p in picks)
     assert all(p["ghost_score"] <= 35 for p in picks)
-    # No $100k relocation cliff: fresher New Grad ($85k-$95k NY) ranks ahead of older $130k-$150k New Grad
+    # Immediate-start New Grad roles rank ahead of future 2027 New Grad cohort;
+    # no $100k relocation cliff so fresher Ramp ($85k-$95k NY) ranks ahead of Linear ($130k-$150k SF).
     assert picks[0]["company"] == "Ramp"
     assert picks[1]["company"] == "Linear"
+    assert picks[2]["company"] == "Databricks"
+    assert picks[2]["cohort_year"] == "2027"
     assert picks[0]["city_label"] == "New York, NY"
     assert picks[0]["lat"] is not None and picks[0]["lon"] is not None
-    # Tracks and neutral work_modes are exported instead of old US Relocation / 100k fields
+    # Tracks, exp_buckets, and neutral work_modes are exported
     assert "count_100k_plus" not in payload["kpis"]
     assert "work_modes" in payload["breakdowns"]
+    assert "exp_buckets" in payload["breakdowns"]
     assert "locations" not in payload["breakdowns"]
     assert len(payload["tracks"]) == 5
     assert "company_stats" in payload

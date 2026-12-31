@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from pipeline.filters import extract_experience_info
 from pipeline.models import NormalizedJob, RiskReason, RiskTier
 
 FREE_EMAIL_DOMAINS = {
@@ -575,9 +576,14 @@ def score_job(
         )
 
     # 5. Unrealistic experience vs entry-level title
-    if ENTRY_LEVEL_TITLE_RE.search(title):
-        req_years = _extract_max_required_years(description)
-        if req_years >= 4:
+    if ENTRY_LEVEL_TITLE_RE.search(title) and not re.search(
+        r"\b(?:senior|sr\.?|staff|principal|lead|director|manager)\b", title, re.IGNORECASE
+    ):
+        exp_info = extract_experience_info(title, description)
+        parsed_min = exp_info["min_years_exp"]
+        req_years = max(parsed_min or 0, _extract_max_required_years(description))
+        if (parsed_min is not None and parsed_min >= 3) or req_years >= 4:
+            display_years = parsed_min if (parsed_min is not None and parsed_min >= 3) else req_years
             reasons.append(
                 RiskReason(
                     code="entry_level_trap",
@@ -585,7 +591,7 @@ def score_job(
                     points=int(w.get("entry_level_trap", 18)),
                     severity="high",
                     explanation=(
-                        f"Title signals entry-level/junior, but description requires {req_years}+ "
+                        f"Title signals entry-level/junior, but description requires {display_years}+ "
                         f"years of experience."
                     ),
                 )

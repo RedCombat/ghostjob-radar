@@ -1,15 +1,15 @@
-name: Daily GhostJob Radar Refresh
+name: Daily GhostJob Radar Scan
 
 on:
   schedule:
-    - cron: "0 13 * * *"  # 07:00 CST (13:00 UTC) daily
+    - cron: "0 12 * * *"  # 06:00 CT (12:00 UTC) daily
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  refresh-data:
+  daily-scan:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout ghostjob-radar
@@ -35,4 +35,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add dashboard/data.json dashboard/data.js
+          if [ -f dashboard/us_cities.json ]; then git add dashboard/us_cities.json; fi
+          if [ -f dashboard/us_cities.js ]; then git add dashboard/us_cities.js; fi
           git diff --cached --quiet || (git commit -m "chore: daily live job radar refresh" && git push)

@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     ghost_score INTEGER NOT NULL DEFAULT 0,
     risk_tier VARCHAR NOT NULL DEFAULT 'Low',
     experience_level VARCHAR NOT NULL DEFAULT 'Mid',
+    min_years_exp INTEGER,
+    exp_bucket VARCHAR NOT NULL DEFAULT 'Unspecified',
+    cohort_year VARCHAR,
     risk_reasons_json VARCHAR NOT NULL DEFAULT '[]',
     skills_json VARCHAR NOT NULL DEFAULT '[]'
 );
@@ -107,9 +110,18 @@ class JobStore:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = duckdb.connect(str(self.db_path))
         self.conn.execute(SCHEMA_SQL)
-        # Lightweight forward migration for pre-existing DuckDB files
+        # Lightweight forward migrations for pre-existing DuckDB files
         self.conn.execute(
             "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience_level VARCHAR DEFAULT 'Mid'"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS min_years_exp INTEGER"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS exp_bucket VARCHAR DEFAULT 'Unspecified'"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cohort_year VARCHAR"
         )
 
     def close(self) -> None:
@@ -346,6 +358,9 @@ class JobStore:
                     ghost_score = ?,
                     risk_tier = ?,
                     experience_level = ?,
+                    min_years_exp = ?,
+                    exp_bucket = ?,
+                    cohort_year = ?,
                     risk_reasons_json = ?,
                     near_dup_similarity = ?,
                     near_dup_of = ?,
@@ -356,6 +371,9 @@ class JobStore:
                     int(job["ghost_score"]),
                     job["risk_tier"],
                     job.get("experience_level", "Mid"),
+                    job.get("min_years_exp"),
+                    job.get("exp_bucket", "Unspecified"),
+                    job.get("cohort_year"),
                     json.dumps(job.get("risk_reasons", [])),
                     float(job.get("near_dup_similarity", 0.0)),
                     job.get("near_dup_of"),

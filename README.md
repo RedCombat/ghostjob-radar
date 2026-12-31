@@ -239,33 +239,11 @@ Register-ScheduledTask -TaskName "GhostJobRadarDaily" -Action $Action -Trigger $
 
 ### GitHub Actions (Cloud Daily Refresh)
 
-Want a self-updating dashboard on GitHub Pages? Add `.github/workflows/daily_radar.yml`:
-
-```yaml
-name: Daily GhostJob Radar
-on:
-  schedule:
-    - cron: "0 13 * * *"  # 07:00 CST daily
-  workflow_dispatch:
-
-jobs:
-  run-pipeline:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: python -m pipeline.run --live
-        env:
-          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
-          USAJOBS_USER_AGENT: ${{ secrets.USAJOBS_USER_AGENT }}
-      - uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "chore: daily dashboard data refresh"
-          file_pattern: "dashboard/data.json dashboard/data.js"
-```
+`.github/workflows/daily-scan.yml` runs automatically every day at `0 12 * * *` UTC (6 AM CT) and supports manual runs via `workflow_dispatch`.
+- **Add USAJOBS secrets:** Go to **Repo Settings → Secrets and variables → Actions → New repository secret** and add `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` (optional — skipped gracefully if unset).
+- **What gets committed:** Only `dashboard/data.json`, `dashboard/data.js` (and `us_cities.json`/`us_cities.js` if updated); `data/raw/` and `*.duckdb` stay gitignored.
+- **Sync to portfolio site:** Copy `dashboard/data.json` and `dashboard/data.js` (plus UI files after layout updates) into `..\redcombat.github.io\job-radar\` and push, or let `.\run_daily.ps1` do it automatically.
+- **Twice-daily local schedule:** Register `.\run_daily.ps1` in Windows Task Scheduler with two daily triggers (e.g. `8:00 AM` and `8:00 PM`) to keep `redcombat.github.io/job-radar/` constantly fresh.
 
 ---
 
