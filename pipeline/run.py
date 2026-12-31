@@ -70,20 +70,23 @@ def _print_run_digest(
                 print(f"    {st['source']}: {sample}{suffix}")
 
     kpis = payload.get("kpis", {})
-    locs = payload.get("breakdowns", {}).get("locations", {})
+    work_modes = payload.get("breakdowns", {}).get("work_modes", {})
     print(
         f"\n  Active DB Totals: {kpis.get('total_active', 0)} roles | "
         f"New: {report.new_jobs} | Seen/Updated: {report.updated_jobs} | "
         f"Reposts Flagged: {report.reposts_detected}"
     )
     print(
-        f"  Location Split:   San Antonio: {locs.get('San Antonio, TX', 0)} | "
-        f"Texas: {locs.get('Texas', 0)} | Remote: {locs.get('Remote', 0)} | "
-        f"US Reloc: {locs.get('US Relocation', 0)}"
+        f"  Work Mode Split:  Remote: {work_modes.get('Remote', 0)} | "
+        f"Hybrid: {work_modes.get('Hybrid', 0)} | "
+        f"On-site: {work_modes.get('On-site', 0)} | "
+        f"Geocoded: {kpis.get('geocoded_count', 0)}"
     )
+    med = kpis.get("median_salary")
+    med_str = f"${round(med):,}" if med else "—"
     print(
-        f"  Salary $100k+:    {kpis.get('count_100k_plus', 0)} roles "
-        f"({kpis.get('disclosed_salary_count', 0)} total disclosed)"
+        f"  Salary Disclosed: {kpis.get('disclosed_salary_count', 0)} roles "
+        f"(median: {med_str})"
     )
     print(
         f"  Fresh (<14d Low): {kpis.get('fresh_low_risk_pct', 0)}% "
@@ -98,9 +101,10 @@ def _print_run_digest(
             sal = ""
             if job.get("annual_salary_mid"):
                 sal = f" | ~${round(job['annual_salary_mid']):,}"
+            loc_lbl = job.get("city_label") or job.get("work_mode") or job.get("location")
             print(
                 f"  {idx}. [{job['role_family']} · {job['experience_level']}] "
-                f"{job['title']} — {job['company']} ({job['location_bucket']}{sal})"
+                f"{job['title']} — {job['company']} ({loc_lbl}{sal})"
             )
             print(
                 f"     Score: {job['ghost_score']}/100 ({job['risk_tier']}) | "
@@ -271,7 +275,7 @@ def run_pipeline(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="ghostjob-radar",
-        description="Track live DA/DE/DS/AE job postings, score ghost/repost risk, and extract skill demand.",
+        description="Track live job postings across configured tracks, score ghost/repost risk, and extract skill demand.",
     )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(

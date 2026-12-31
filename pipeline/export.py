@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pipeline.filters import JobFilter
+from pipeline.filters import JobFilter, classify_work_mode
+from pipeline.geo import USGeocoder, export_us_cities_js
 from pipeline.storage import JobStore
 from scoring.skills import aggregate_skills_by_role
 
@@ -43,13 +44,15 @@ def build_dashboard_payload(
     job_filter: JobFilter,
     mode: str = "demo",
     top_skills_n: int = 15,
+    geocoder: USGeocoder | None = None,
 ) -> dict[str, Any]:
-    """Compute KPIs, skill demand matrix, risk breakdown, and serialized job rows."""
+    """Compute KPIs, skill demand matrix, risk breakdown, geocoded job rows, and config tracks."""
+    geo = geocoder or USGeocoder()
     raw_jobs = store.fetch_all_jobs(active_only=True)
     jobs_out: list[dict[str, Any]] = []
     salaries: list[float] = []
     fresh_low_risk = 0
-    role_counts: dict[str, int] = {"DA": 0, "DE": 0, "DS": 0, "AE": 0, "CS": 0}
+    role_counts: dict[str, int] = {t["id"]: 0 for t in job_filter.tracks}
     tier_counts: dict[str, int] = {"Low": 0, "Moderate": 0, "Elevated": 0, "High": 0}
     source_counts: dict[str, int] = {}
 
@@ -79,54 +82,65 @@ def build_dashboard_payload(
         if sal_mid is not None and sal_mid > 0:
             salaries.append(float(sal_mid))
 
-        loc_bucket = job_filter.match_location_bucket(
-            job.get("location", ""), bool(job.get("is_remote", False))
-        )
+        loc_str = job.get("location", "")
+        is_remote_flag = bool(job.get("is_remote", False))
+        work_mode = classify_work_mode(loc_str, is_remote_flag)
+        lat, lon, city_label, geo_points = geo.geocode_location(loc_str)
+
         exp_level = job.get("experience_level") or "Mid"
-        is_priority = loc_bucket in {"San Antonio, TX", "Remote"}
-        is_100k_plus = bool(sal_max_ann is not None and sal_max_ann >= 100_000)
+        has_disclosed_salary = bool(
+            (sal_max_ann is not None and sal_max_ann > 0)
+            or (sal_mid is not None and float(sal_mid) > 0)
+        )
         title_str = str(job.get("title") or "")
         desc_str = str(job.get("description") or "")
         is_intern_or_phd = bool(
             _INTERN_OR_GRAD_DEG_RE.search(title_str)
-            or re.search(r"\b(?:ph\.?d\.?\s+(?:required|preferred|degree)|currently\s+enrolled\s+in\s+a\s+ph\.?d)\b", desc_str, re.IGNORECASE)
+            or re.search(
+                r"\b(?:ph\.?d\.?\s+(?:required|preferred|degree)|currently\s+enrolled\s+in\s+a\s+ph\.?d)\b",
+                desc_str,
+                re.IGNORECASE,
+            )
         )
         is_sales_eng = bool(_SALES_ENG_RE.search(title_str))
-        jobs_out.append(
-            {
-                "job_uid": job["job_uid"],
-                "source": src,
-                "company": job["company"],
-                "title": title_str,
-                "role_family": role,
-                "experience_level": exp_level,
-                "is_intern_or_phd": is_intern_or_phd,
-                "is_sales_eng": is_sales_eng,
-                "is_100k_plus": is_100k_plus,
-                "location": job["location"],
-                "location_bucket": loc_bucket,
-                "is_priority_location": is_priority,
-                "is_remote": bool(job.get("is_remote", False)),
-                "url": job["url"],
-                "salary_min": job.get("salary_min"),
-                "salary_max": job.get("salary_max"),
-                "salary_currency": job.get("salary_currency") or "USD",
-                "salary_period": job.get("salary_period") or "year",
-                "annual_salary_mid": sal_mid,
-                "annual_salary_max": sal_max_ann,
-                "contact_email": job.get("contact_email"),
-                "posted_at": _serialize_dt(job.get("posted_at")),
-                "first_seen_at": _serialize_dt(job.get("first_seen_at")),
-                "last_seen_at": _serialize_dt(job.get("last_seen_at")),
-                "days_open": days_open,
-                "repost_count": int(job.get("repost_count", 0)),
-                "near_dup_similarity": float(job.get("near_dup_similarity", 0.0)),
-                "ghost_score": score,
-                "risk_tier": tier,
-                "risk_reasons": job.get("risk_reasons", []),
-                "skills": job.get("skills", []),
-            }
-        )
+        row_obj: dict[str, Any] = {
+            "job_uid": job["job_uid"],
+            "source": src,
+            "company": job["company"],
+            "title": title_str,
+            "role_family": role,
+            "experience_level": exp_level,
+            "is_intern_or_phd": is_intern_or_phd,
+            "is_sales_eng": is_sales_eng,
+            "has_disclosed_salary": has_disclosed_salary,
+            "location": loc_str,
+            "work_mode": work_mode,
+            "is_remote": is_remote_flag or work_mode == "Remote",
+            "lat": lat,
+            "lon": lon,
+            "city_label": city_label,
+            "url": job["url"],
+            "salary_min": job.get("salary_min"),
+            "salary_max": job.get("salary_max"),
+            "salary_currency": job.get("salary_currency") or "USD",
+            "salary_period": job.get("salary_period") or "year",
+            "annual_salary_mid": sal_mid,
+            "annual_salary_max": sal_max_ann,
+            "contact_email": job.get("contact_email"),
+            "posted_at": _serialize_dt(job.get("posted_at")),
+            "first_seen_at": _serialize_dt(job.get("first_seen_at")),
+            "last_seen_at": _serialize_dt(job.get("last_seen_at")),
+            "days_open": days_open,
+            "repost_count": int(job.get("repost_count", 0)),
+            "near_dup_similarity": float(job.get("near_dup_similarity", 0.0)),
+            "ghost_score": score,
+            "risk_tier": tier,
+            "risk_reasons": job.get("risk_reasons", []),
+            "skills": job.get("skills", []),
+        }
+        if geo_points:
+            row_obj["geo_points"] = geo_points
+        jobs_out.append(row_obj)
 
     total = len(jobs_out)
     avg_score = round(sum(j["ghost_score"] for j in jobs_out) / total, 1) if total else 0.0
@@ -134,20 +148,15 @@ def build_dashboard_payload(
     median_salary = round(statistics.median(salaries)) if salaries else None
 
     exp_counts: dict[str, int] = {"Entry / New Grad": 0, "Mid": 0, "Senior": 0}
-    loc_counts: dict[str, int] = {
-        "San Antonio, TX": 0,
-        "Texas": 0,
-        "Remote": 0,
-        "US Relocation": 0,
-        "Other": 0,
-    }
+    work_mode_counts: dict[str, int] = {"Remote": 0, "Hybrid": 0, "On-site": 0}
+    geocoded_count = 0
     company_ages: dict[str, list[int]] = {}
-    count_100k_plus = 0
     for j in jobs_out:
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
-        loc_counts[j["location_bucket"]] = loc_counts.get(j["location_bucket"], 0) + 1
-        if j.get("is_100k_plus"):
-            count_100k_plus += 1
+        wm = j["work_mode"]
+        work_mode_counts[wm] = work_mode_counts.get(wm, 0) + 1
+        if j.get("lat") is not None and j.get("lon") is not None:
+            geocoded_count += 1
         co_key = j["company"].strip()
         company_ages.setdefault(co_key, []).append(int(j["days_open"]))
 
@@ -164,8 +173,7 @@ def build_dashboard_payload(
 
     # Rank Top 10 diverse (max 1 per company), excluding Senior/Staff/Principal/Lead/Director,
     # PhD/Internships, Sales Engineers, and risk > 35.
-    # Priority: Entry/New Grad > Mid, $100k+ disclosed bonus, lowest ghost risk, freshest, location.
-    loc_rank = {"San Antonio, TX": 0, "Remote": 1, "US Relocation": 2, "Texas": 3, "Other": 4}
+    # Priority: Entry/New Grad > Mid -> low ghost risk -> freshness (days_open) -> mild boost for disclosed salary.
     exp_rank = {"Entry / New Grad": 0, "Mid": 1, "Senior": 2}
     senior_guard_re = re.compile(
         r"\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b",
@@ -186,10 +194,9 @@ def build_dashboard_payload(
             candidates,
             key=lambda j: (
                 exp_rank.get(j["experience_level"], 2),
-                0 if j.get("is_100k_plus") else 1,
                 j["ghost_score"],
                 j["days_open"],
-                loc_rank.get(j["location_bucket"], 4),
+                0 if j.get("has_disclosed_salary") else 1,
             ),
         )
         picked: list[dict[str, Any]] = []
@@ -206,10 +213,12 @@ def build_dashboard_payload(
 
     top_picks = _select_diverse_top(jobs_out, limit=10)
 
+    data_tracks = tuple(t["id"] for t in job_filter.tracks if t.get("group") == "data")
+    chart_primary = data_tracks[:3] if len(data_tracks) >= 3 else ("DA", "DE", "DS")
     skills_matrix = aggregate_skills_by_role(
         jobs_out,
         top_n=top_skills_n,
-        primary_roles=("DA", "DE", "DS"),
+        primary_roles=chart_primary,
     )
 
     runs = store.fetch_recent_runs(limit=5)
@@ -220,6 +229,8 @@ def build_dashboard_payload(
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mode": mode,
+        "tracks": job_filter.tracks,
+        "default_location": geo.default_location,
         "kpis": {
             "total_active": total,
             "fresh_low_risk_count": fresh_low_risk,
@@ -227,14 +238,14 @@ def build_dashboard_payload(
             "avg_ghost_score": avg_score,
             "median_salary": median_salary,
             "disclosed_salary_count": len(salaries),
-            "count_100k_plus": count_100k_plus,
+            "geocoded_count": geocoded_count,
         },
         "breakdowns": {
             "roles": role_counts,
             "risk_tiers": tier_counts,
             "sources": source_counts,
             "experience_levels": exp_counts,
-            "locations": loc_counts,
+            "work_modes": work_mode_counts,
         },
         "company_stats": company_stats,
         "top_picks": top_picks,
@@ -249,7 +260,7 @@ def export_dashboard_data(
     json_path: str | Path,
     js_path: str | Path | None = None,
 ) -> tuple[Path, Path | None]:
-    """Write static dashboard/data.json and optional dashboard/data.js (for offline file://)."""
+    """Write static dashboard/data.json, optional dashboard/data.js, and dashboard/us_cities.js."""
     jpath = Path(json_path)
     jpath.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, indent=2)
@@ -260,5 +271,9 @@ def export_dashboard_data(
         out_js = Path(js_path)
         out_js.parent.mkdir(parents=True, exist_ok=True)
         out_js.write_text(f"window.GHOSTJOB_DATA = {serialized};\n", encoding="utf-8")
+
+    cities_json = jpath.parent / "us_cities.json"
+    if cities_json.exists():
+        export_us_cities_js(cities_json, jpath.parent / "us_cities.js")
 
     return jpath, out_js

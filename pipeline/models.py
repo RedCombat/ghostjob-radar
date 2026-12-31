@@ -9,7 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-RoleFamily = Literal["DA", "DE", "DS", "AE", "CS"]
+# Configurable role track ID driven by config/sources.yaml (e.g. DA, DE, DS, AE, CS, IT, PM).
+RoleFamily = str
 RiskTier = Literal["Low", "Moderate", "Elevated", "High"]
 
 

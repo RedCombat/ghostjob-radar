@@ -100,6 +100,25 @@ _REMOTE_RE = re.compile(
     r"\bremote\b|\banywhere\b|\bwork\s+from\s+home\b|\bworldwide\b|\bdistributed\b|\blocation\s+negotiable\b",
     re.IGNORECASE,
 )
+_HYBRID_RE = re.compile(r"\bhybrid\b", re.IGNORECASE)
+
+DEFAULT_TRACKS: list[dict[str, str]] = [
+    {"id": "CS", "label": "CS / SWE", "short_label": "CS", "color": "#f472b6", "group": "engineering", "group_label": "Software & Systems"},
+    {"id": "DA", "label": "DA", "short_label": "DA", "color": "#38bdf8", "group": "data", "group_label": "Data & Analytics"},
+    {"id": "DE", "label": "DE", "short_label": "DE", "color": "#34d399", "group": "data", "group_label": "Data & Analytics"},
+    {"id": "DS", "label": "DS", "short_label": "DS", "color": "#a78bfa", "group": "data", "group_label": "Data & Analytics"},
+    {"id": "AE", "label": "AE", "short_label": "AE", "color": "#fbbf24", "group": "data", "group_label": "Data & Analytics"},
+]
+
+
+def classify_work_mode(location: str, is_remote: bool = False) -> str:
+    """Return neutral work mode: 'Remote' | 'Hybrid' | 'On-site'."""
+    text = (location or "").strip()
+    if _HYBRID_RE.search(text):
+        return "Hybrid"
+    if is_remote or _REMOTE_RE.search(text):
+        return "Remote"
+    return "On-site"
 
 
 def classify_experience_level(title: str, description: str = "") -> ExperienceLevel:
@@ -159,16 +178,45 @@ def is_us_location(location: str, is_remote: bool = False) -> bool:
 
 
 class JobFilter:
-    """Filters job titles into DA/DE/DS/AE/CS role families and applies nationwide US filtering."""
+    """Filters job titles into config-driven role tracks and applies nationwide US filtering."""
 
     def __init__(self, config: dict[str, Any]) -> None:
         roles_cfg = config.get("roles", {})
-        self.include_families: set[str] = set(
-            roles_cfg.get("include_families", ["DA", "DE", "DS", "AE", "CS"])
-        )
+        patterns_cfg: dict[str, list[str]] = roles_cfg.get("patterns", {})
+        raw_tracks = roles_cfg.get("tracks")
+
+        if isinstance(raw_tracks, list) and raw_tracks:
+            self.tracks: list[dict[str, str]] = [
+                {
+                    "id": str(t["id"]),
+                    "label": str(t.get("label") or t["id"]),
+                    "short_label": str(t.get("short_label") or t["id"]),
+                    "color": str(t.get("color") or "#94a3b8"),
+                    "group": str(t.get("group") or "other"),
+                    "group_label": str(t.get("group_label") or str(t.get("group") or "Other").title()),
+                }
+                for t in raw_tracks
+                if isinstance(t, dict) and t.get("id")
+            ]
+        else:
+            self.tracks = [dict(t) for t in DEFAULT_TRACKS]
+
+        configured_include = roles_cfg.get("include_families")
+        if configured_include is not None:
+            self.include_families: set[str] = {str(f) for f in configured_include}
+        else:
+            self.include_families = {t["id"] for t in self.tracks}
+
+        # Preserve YAML order of `patterns` (keeps specific tracks like AE ahead of DE/DA)
+        ordered_families: list[str] = list(patterns_cfg.keys())
+        for t in self.tracks:
+            if t["id"] not in ordered_families:
+                ordered_families.append(t["id"])
+        self.pattern_order: list[str] = ordered_families
+
         self.role_patterns: dict[RoleFamily, list[re.Pattern[str]]] = {}
-        for family in ("AE", "DE", "DS", "DA", "CS"):
-            patterns = roles_cfg.get("patterns", {}).get(family, [])
+        for family in self.pattern_order:
+            patterns = patterns_cfg.get(family, [])
             self.role_patterns[family] = [re.compile(p, re.IGNORECASE) for p in patterns]
 
         self.exclude_patterns = [
@@ -187,7 +235,7 @@ class JobFilter:
                     self.active_location_patterns.append(re.compile(pat, re.IGNORECASE))
 
     def classify_role(self, title: str) -> RoleFamily | None:
-        """Return the matching role family (DA/DE/DS/AE/CS), or None if not a target role."""
+        """Return the matching configured role track ID, or None if not a target role."""
         cleaned = (title or "").strip()
         if not cleaned:
             return None
@@ -195,12 +243,12 @@ class JobFilter:
             if pat.search(cleaned):
                 return None
 
-        for family in ("AE", "DE", "DS", "DA", "CS"):
+        for family in self.pattern_order:
             if family not in self.include_families:
                 continue
             for pat in self.role_patterns.get(family, []):
                 if pat.search(cleaned):
-                    return family  # type: ignore[return-value]
+                    return family
         return None
 
     def matches_location(self, location: str, is_remote: bool = False) -> bool:
@@ -227,15 +275,13 @@ class JobFilter:
         return any(pat.search(text) for pat in self.active_location_patterns)
 
     def match_location_bucket(self, location: str, is_remote: bool = False) -> str:
-        """Bucket location into: 'San Antonio, TX' | 'Texas' | 'Remote' | 'US Relocation' | 'Other'."""
+        """Neutral work-mode bucket: 'Remote' | 'Hybrid' | 'On-site' | 'Other'."""
         text = (location or "").strip()
-        if _SATX_RE.search(text):
-            return "San Antonio, TX"
-        if _TEXAS_RE.search(text):
-            return "Texas"
+        if _HYBRID_RE.search(text):
+            return "Hybrid"
         if is_remote or _REMOTE_RE.search(text):
             if is_us_location(text, is_remote=True):
                 return "Remote"
         if is_us_location(text, is_remote=is_remote):
-            return "US Relocation"
+            return "On-site"
         return "Other"

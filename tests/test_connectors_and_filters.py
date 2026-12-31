@@ -53,11 +53,60 @@ def test_location_toggles_match_satx_texas_and_remote_us():
     assert jf.matches_location("Toronto, Canada", False) is False
     assert jf.matches_location("Bengaluru, India", False) is False
 
-    assert jf.match_location_bucket("San Antonio, TX", False) == "San Antonio, TX"
-    assert jf.match_location_bucket("Dallas, TX", False) == "Texas"
-    assert jf.match_location_bucket("San Francisco, CA", False) == "US Relocation"
-    assert jf.match_location_bucket("New York, NY", False) == "US Relocation"
+    assert jf.match_location_bucket("San Antonio, TX", False) == "On-site"
+    assert jf.match_location_bucket("Dallas, TX", False) == "On-site"
+    assert jf.match_location_bucket("San Francisco, CA", False) == "On-site"
+    assert jf.match_location_bucket("New York, NY - Hybrid", False) == "Hybrid"
     assert jf.match_location_bucket("Remote US", True) == "Remote"
+
+
+def test_geocoder_resolves_cities_aliases_zips_and_multi_locations():
+    from pipeline.geo import USGeocoder
+
+    geo = USGeocoder()
+    lat, lon, lbl, extra = geo.geocode_location("San Antonio, TX")
+    assert lbl == "San Antonio, TX"
+    assert lat is not None and abs(lat - 29.4241) < 0.05
+    assert lon is not None and abs(lon - (-98.4936)) < 0.05
+    assert extra == []
+
+    # Handles US-ST-City prefixes and prefers real city coords over state centroids
+    lat2, lon2, lbl2, extra2 = geo.geocode_location("US-IL-Remote; Dallas, TX; US-CO-Denver")
+    assert lbl2 == "Dallas, TX"
+    assert len(extra2) >= 2
+
+    # Handles non-US strings safely (does NOT map "Tel Aviv, IL" to Illinois)
+    assert geo.geocode_location("Tel Aviv, IL")[0] is None
+    assert geo.geocode_location("Toronto, ON, CA")[0] is None
+
+    # Resolves user queries for city/state, alias, and 5-digit ZIP
+    assert geo.resolve_query("78205")[2] == "San Antonio, TX"
+    assert geo.resolve_query("NYC")[2] == "New York, NY"
+    assert geo.resolve_query("Austin, TX")[2] == "Austin, TX"
+    assert geo.resolve_query("Bay Area")[2] == "San Francisco, CA"
+
+
+def test_config_driven_custom_track_without_code_changes():
+    custom_cfg = {
+        "roles": {
+            "include_families": ["PM", "FIN"],
+            "tracks": [
+                {"id": "PM", "label": "Product", "short_label": "PM", "color": "#22d3ee", "group": "business"},
+                {"id": "FIN", "label": "Finance", "short_label": "FIN", "color": "#a3e635", "group": "business"},
+            ],
+            "patterns": {
+                "PM": [r"\bproduct\s+manager\b"],
+                "FIN": [r"\bfinancial\s+analyst\b"],
+            },
+            "exclude_title_keywords": [],
+        },
+        "locations": {"enabled": True, "mode": "nationwide_us"},
+    }
+    jf = JobFilter(custom_cfg)
+    assert jf.classify_role("Associate Product Manager") == "PM"
+    assert jf.classify_role("Financial Analyst") == "FIN"
+    assert jf.classify_role("Software Engineer") is None
+    assert [t["id"] for t in jf.tracks] == ["PM", "FIN"]
 
 
 def test_salary_parsing_and_annualization():
@@ -184,18 +233,19 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     from pipeline.export import build_dashboard_payload
     from pipeline.models import RawJobRecord
     from pipeline.storage import JobStore
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     now = datetime.now(timezone.utc)
     records = [
-        (RawJobRecord(source="greenhouse", source_job_id="r1", company="Reddit", title="Data Engineer", location="Remote US", is_remote=True, url="https://ex.com/r1", posted_at=now), "DE"),
-        (RawJobRecord(source="greenhouse", source_job_id="r2", company="Reddit", title="Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/r2", posted_at=now), "CS"),
+        (RawJobRecord(source="greenhouse", source_job_id="r1", company="Reddit", title="Data Engineer", location="Remote US", is_remote=True, url="https://ex.com/r1", posted_at=now - timedelta(days=2)), "DE"),
+        (RawJobRecord(source="greenhouse", source_job_id="r2", company="Reddit", title="Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/r2", posted_at=now - timedelta(days=1)), "CS"),
         (RawJobRecord(source="greenhouse", source_job_id="s1", company="Stripe", title="Staff Data Scientist", location="Remote US", is_remote=True, url="https://ex.com/s1", posted_at=now), "DS"),
         (RawJobRecord(source="greenhouse", source_job_id="i1", company="Instacart", title="ML Engineer, PhD Intern", location="Remote US", is_remote=True, url="https://ex.com/i1", posted_at=now), "DS"),
         (RawJobRecord(source="greenhouse", source_job_id="se1", company="DoorDash", title="Sales Engineer", location="Remote US", is_remote=True, url="https://ex.com/se1", posted_at=now), "CS"),
         (RawJobRecord(source="ashby", source_job_id="stale1", company="OldCo", title="Junior Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/stale1", posted_at=now), "CS"),
-        (RawJobRecord(source="ashby", source_job_id="a1", company="Ramp", title="New Grad Software Engineer", location="Remote US", is_remote=True, url="https://ex.com/a1", posted_at=now), "CS"),
-        (RawJobRecord(source="usajobs", source_job_id="u1", company="Air Force", title="Data Analyst", location="San Antonio, TX", is_remote=False, url="https://ex.com/u1", posted_at=now), "DA"),
+        (RawJobRecord(source="ashby", source_job_id="a1", company="Ramp", title="New Grad Software Engineer", location="New York, NY", is_remote=False, url="https://ex.com/a1", salary_min=85000, salary_max=95000, posted_at=now - timedelta(days=1)), "CS"),
+        (RawJobRecord(source="ashby", source_job_id="a2", company="Linear", title="New Grad Data Engineer", location="San Francisco, CA", is_remote=False, url="https://ex.com/a2", salary_min=130000, salary_max=150000, posted_at=now - timedelta(days=4)), "DE"),
+        (RawJobRecord(source="usajobs", source_job_id="u1", company="Air Force", title="Data Analyst", location="San Antonio, TX", is_remote=False, url="https://ex.com/u1", posted_at=now - timedelta(days=5)), "DA"),
     ]
     jf = JobFilter(_load_cfg())
     with JobStore(":memory:") as store:
@@ -221,9 +271,16 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     assert all("PhD Intern" not in p["title"] for p in picks)
     assert all("Sales Engineer" not in p["title"] for p in picks)
     assert all(p["ghost_score"] <= 35 for p in picks)
-    # Entry/New Grad ranked ahead of Mid; among Mid roles with equal $0/$100k status, SA precedes Remote
+    # No $100k relocation cliff: fresher New Grad ($85k-$95k NY) ranks ahead of older $130k-$150k New Grad
     assert picks[0]["company"] == "Ramp"
-    assert picks[1]["location_bucket"] == "San Antonio, TX"
+    assert picks[1]["company"] == "Linear"
+    assert picks[0]["city_label"] == "New York, NY"
+    assert picks[0]["lat"] is not None and picks[0]["lon"] is not None
+    # Tracks and neutral work_modes are exported instead of old US Relocation / 100k fields
+    assert "count_100k_plus" not in payload["kpis"]
+    assert "work_modes" in payload["breakdowns"]
+    assert "locations" not in payload["breakdowns"]
+    assert len(payload["tracks"]) == 5
     assert "company_stats" in payload
     assert payload["company_stats"]["Reddit"]["total_open"] == 2
 
