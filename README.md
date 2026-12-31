@@ -242,8 +242,8 @@ Register-ScheduledTask -TaskName "GhostJobRadarDaily" -Action $Action -Trigger $
 `.github/workflows/daily-scan.yml` runs automatically every day at `0 12 * * *` UTC (6 AM CT) and supports manual runs via `workflow_dispatch`.
 - **Add USAJOBS secrets:** Go to **Repo Settings → Secrets and variables → Actions → New repository secret** and add `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` (optional — skipped gracefully if unset).
 - **What gets committed:** Only `dashboard/data.json`, `dashboard/data.js` (and `us_cities.json`/`us_cities.js` if updated); `data/raw/` and `*.duckdb` stay gitignored.
-- **Sync to portfolio site:** Copy `dashboard/data.json` and `dashboard/data.js` (plus UI files after layout updates) into `..\redcombat.github.io\job-radar\` and push, or let `.\run_daily.ps1` do it automatically.
-- **Twice-daily local schedule:** Register `.\run_daily.ps1` in Windows Task Scheduler with two daily triggers (e.g. `8:00 AM` and `8:00 PM`) to keep `redcombat.github.io/job-radar/` constantly fresh.
+- **Sync to portfolio site:** Copy `dashboard/data.json` and `dashboard/data.js` (plus UI files after layout updates) into `..\redcombat.github.io\ghostjob-radar\` (or `job-radar\`) and push, or let `.\run_daily.ps1` do it automatically.
+- **Twice-daily local schedule:** Register `.\run_daily.ps1` in Windows Task Scheduler with two daily triggers (e.g. `8:00 AM` and `8:00 PM`) to keep `redcombat.github.io/ghostjob-radar/` constantly fresh.
 
 ---
 

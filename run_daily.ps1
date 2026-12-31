@@ -48,7 +48,15 @@ Add-Content -Path $LogFile -Value "[$Timestamp] Starting ghostjob-radar live run
 $ExitCode = $LASTEXITCODE
 
 if ($ExitCode -eq 0 -and -not $NoSync) {
-    $SiteTarget = Join-Path $SiteRepoPath "job-radar"
+    $SiteTarget = Join-Path $SiteRepoPath "ghostjob-radar"
+    $RelFolder = "ghostjob-radar"
+    if (-not (Test-Path $SiteTarget)) {
+        $AltTarget = Join-Path $SiteRepoPath "job-radar"
+        if (Test-Path $AltTarget) {
+            $SiteTarget = $AltTarget
+            $RelFolder = "job-radar"
+        }
+    }
     if (Test-Path $SiteTarget) {
         $SyncStamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
         Add-Content -Path $LogFile -Value "[$SyncStamp] Syncing dashboard data to $SiteTarget..."
@@ -62,16 +70,16 @@ if ($ExitCode -eq 0 -and -not $NoSync) {
 
         Push-Location -Path $SiteRepoPath
         try {
-            & git add "job-radar/data.json" "job-radar/data.js" 2>&1 | Tee-Object -FilePath $LogFile -Append
+            & git add "$RelFolder/data.json" "$RelFolder/data.js" 2>&1 | Tee-Object -FilePath $LogFile -Append
             if (Test-Path (Join-Path $SiteTarget "us_cities.json")) {
-                & git add "job-radar/us_cities.json" 2>&1 | Out-Null
+                & git add "$RelFolder/us_cities.json" 2>&1 | Out-Null
             }
             if (Test-Path (Join-Path $SiteTarget "us_cities.js")) {
-                & git add "job-radar/us_cities.js" 2>&1 | Out-Null
+                & git add "$RelFolder/us_cities.js" 2>&1 | Out-Null
             }
             & git diff --cached --quiet
             if ($LASTEXITCODE -ne 0) {
-                $CommitMsg = "chore(job-radar): automated refresh $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+                $CommitMsg = "chore($RelFolder): automated refresh $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
                 & git commit -m $CommitMsg 2>&1 | Tee-Object -FilePath $LogFile -Append
                 & git push 2>&1 | Tee-Object -FilePath $LogFile -Append
                 if ($LASTEXITCODE -ne 0) {
