@@ -15,9 +15,15 @@ from pipeline.filters import (
     EXP_BUCKET_MID,
     EXP_BUCKET_SENIOR,
     EXP_BUCKET_UNSPECIFIED,
+    INTERN_ELIG_GRAD_ONLY,
+    INTERN_ELIG_RECENT_GRAD_OK,
+    INTERN_ELIG_REQUIRES_ENROLLMENT,
+    INTERN_ELIG_UNCLEAR,
     JobFilter,
+    classify_internship_eligibility,
     classify_work_mode,
     extract_experience_info,
+    is_internship_posting,
 )
 from pipeline.geo import USGeocoder, export_us_cities_js
 from pipeline.storage import JobStore
@@ -114,8 +120,16 @@ def build_dashboard_payload(
         )
         title_str = str(job.get("title") or "")
         desc_str = str(job.get("description") or "")
+        is_internship = is_internship_posting(title_str)
+        internship_eligibility = job.get("internship_eligibility")
+        eligibility_reason = job.get("eligibility_reason")
+        if is_internship and not internship_eligibility:
+            elig = classify_internship_eligibility(title_str, desc_str)
+            internship_eligibility = elig["internship_eligibility"]
+            eligibility_reason = elig["eligibility_reason"]
         is_intern_or_phd = bool(
             _INTERN_OR_GRAD_DEG_RE.search(title_str)
+            or is_internship
             or re.search(
                 r"\b(?:ph\.?d\.?\s+(?:required|preferred|degree)|currently\s+enrolled\s+in\s+a\s+ph\.?d)\b",
                 desc_str,
@@ -133,6 +147,9 @@ def build_dashboard_payload(
             "min_years_exp": min_years_exp,
             "exp_bucket": exp_bucket,
             "cohort_year": cohort_year,
+            "is_internship": is_internship,
+            "internship_eligibility": internship_eligibility,
+            "eligibility_reason": eligibility_reason,
             "is_intern_or_phd": is_intern_or_phd,
             "is_sales_eng": is_sales_eng,
             "has_disclosed_salary": has_disclosed_salary,
@@ -178,6 +195,12 @@ def build_dashboard_payload(
         EXP_BUCKET_SENIOR: 0,
         EXP_BUCKET_UNSPECIFIED: 0,
     }
+    internship_elig_counts: dict[str, int] = {
+        INTERN_ELIG_RECENT_GRAD_OK: 0,
+        INTERN_ELIG_UNCLEAR: 0,
+        INTERN_ELIG_REQUIRES_ENROLLMENT: 0,
+        INTERN_ELIG_GRAD_ONLY: 0,
+    }
     work_mode_counts: dict[str, int] = {"Remote": 0, "Hybrid": 0, "On-site": 0}
     geocoded_count = 0
     company_ages: dict[str, list[int]] = {}
@@ -185,6 +208,9 @@ def build_dashboard_payload(
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
         eb = j.get("exp_bucket") or EXP_BUCKET_UNSPECIFIED
         exp_bucket_counts[eb] = exp_bucket_counts.get(eb, 0) + 1
+        ie = j.get("internship_eligibility")
+        if ie:
+            internship_elig_counts[ie] = internship_elig_counts.get(ie, 0) + 1
         wm = j["work_mode"]
         work_mode_counts[wm] = work_mode_counts.get(wm, 0) + 1
         if j.get("lat") is not None and j.get("lon") is not None:
@@ -279,6 +305,7 @@ def build_dashboard_payload(
             "sources": source_counts,
             "experience_levels": exp_counts,
             "exp_buckets": exp_bucket_counts,
+            "internship_eligibility": internship_elig_counts,
             "work_modes": work_mode_counts,
         },
         "company_stats": company_stats,

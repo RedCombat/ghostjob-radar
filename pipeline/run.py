@@ -15,7 +15,15 @@ from dotenv import load_dotenv
 
 from pipeline.connectors import build_connectors
 from pipeline.export import build_dashboard_payload, export_dashboard_data
-from pipeline.filters import JobFilter, extract_experience_info
+from pipeline.filters import (
+    INTERN_ELIG_GRAD_ONLY,
+    INTERN_ELIG_RECENT_GRAD_OK,
+    INTERN_ELIG_REQUIRES_ENROLLMENT,
+    INTERN_ELIG_UNCLEAR,
+    JobFilter,
+    classify_internship_eligibility,
+    extract_experience_info,
+)
 from pipeline.models import DataQualityReport, RawJobRecord
 from pipeline.quality import format_quality_summary, validate_raw_records
 from pipeline.seed import build_demo_records
@@ -93,6 +101,20 @@ def _print_run_digest(
         f"({kpis.get('fresh_low_risk_count', 0)} roles) | "
         f"Avg Score: {kpis.get('avg_ghost_score', 0)}"
     )
+
+    intern_bk = payload.get("breakdowns", {}).get("internship_eligibility", {})
+    intern_total = sum(intern_bk.values()) if intern_bk else 0
+    if intern_total:
+        print(
+            f"\n  Internship Eligibility Check ({intern_total} total internships):"
+        )
+        for label in (
+            INTERN_ELIG_RECENT_GRAD_OK,
+            INTERN_ELIG_UNCLEAR,
+            INTERN_ELIG_REQUIRES_ENROLLMENT,
+            INTERN_ELIG_GRAD_ONLY,
+        ):
+            print(f"    - {label:<26} {intern_bk.get(label, 0):>4}")
 
     top_5 = payload.get("top_picks", [])[:5]
     if top_5:
@@ -261,6 +283,9 @@ def run_pipeline(
             job["min_years_exp"] = exp_info["min_years_exp"]
             job["exp_bucket"] = exp_info["exp_bucket"]
             job["cohort_year"] = exp_info["cohort_year"]
+            elig_info = classify_internship_eligibility(job["title"], job["description"])
+            job["internship_eligibility"] = elig_info["internship_eligibility"]
+            job["eligibility_reason"] = elig_info["eligibility_reason"]
         score_jobs(all_jobs, cfg.get("scoring", {}))
         store.update_enrichments(all_jobs)
 

@@ -16,6 +16,77 @@ EXP_BUCKET_MID = "Mid (3–4 yr)"
 EXP_BUCKET_SENIOR = "Senior (5+ yr)"
 EXP_BUCKET_UNSPECIFIED = "Unspecified"
 
+INTERN_ELIG_REQUIRES_ENROLLMENT = "Requires Enrollment"
+INTERN_ELIG_GRAD_ONLY = "Grad-Degree Only"
+INTERN_ELIG_RECENT_GRAD_OK = "Recent Grad OK"
+INTERN_ELIG_UNCLEAR = "Unclear (Check Posting)"
+
+_INTERN_TITLE_RE = re.compile(
+    r"\b(?:intern(?:ship)?|co-?op|apprentice(?:ship)?)\b",
+    re.IGNORECASE,
+)
+
+# Grad-degree-only internship patterns (checked in title first, then description)
+_INTERN_GRAD_ONLY_TITLE_RE = re.compile(
+    r"\b(?:ph\.?d\.?|doctorate|master['\u2019]?s|m\.?s\.?\s+(?:intern|only|candidate)|graduate\s+(?:student|intern))\b",
+    re.IGNORECASE,
+)
+_INTERN_GRAD_ONLY_DESC_RE = re.compile(
+    r"(?:"
+    r"(?:currently\s+)?(?:pursuing|enrolled\s+in)\s+(?:a\s+|an\s+|their\s+|your\s+)?(?:ph\.?d\.?|doctorate|master['\u2019]?s|m\.?s\.?|m\.?a\.?|graduate\s+(?:degree|program))"
+    r"|ph\.?d\.?\s+(?:candidate|student|only|required)"
+    r"|master['\u2019]?s\s+(?:or\s+ph\.?d\.?\s+)?(?:candidate|student|only|required|machine\s+learning\s+engineering\s+internship)"
+    r"|enrolled\s+in\s+(?:a\s+|an\s+)?(?:graduate|master['\u2019]?s|m\.?s\.?|ph\.?d\.?)\s+(?:program|degree)"
+    r"|in\s+at\s+least\s+the\s+\w+\s+year\s+of\s+(?:a\s+)?ph\.?d"
+    r"|looking\s+for\s+(?:talented\s+)?ph\.?d\.?(?:\s+and\s+master['\u2019]?s)?"
+    r"|offer\s+(?:master['\u2019]?s|ph\.?d\.?)\s+[\w\s]{0,30}internship"
+    r"|for\s+(?:master['\u2019]?s|ph\.?d\.?)\s+(?:students|candidates)"
+    r")",
+    re.IGNORECASE,
+)
+_BACHELORS_ALSO_OK_RE = re.compile(
+    r"\b(?:bachelor['\u2019]?s|b\.?s\.?|undergraduate)\s+(?:or|,|/|and)\s+(?:master['\u2019]?s|m\.?s\.?|ph\.?d\.?)",
+    re.IGNORECASE,
+)
+
+# Current school enrollment required patterns
+_INTERN_ENROLLMENT_DESC_RE = re.compile(
+    r"(?:"
+    r"currently\s+enrolled"
+    r"|current\s+enrollment\s+in"
+    r"|must\s+be\s+(?:currently\s+)?enrolled"
+    r"|enrolled\s+(?:full[\s-]?time|at\s+an\s+accredited|in\s+(?:a|an|your)\s+(?:bachelor['\u2019]?s|undergraduate|master['\u2019]?s|m\.?s\.?|ph\.?d\.?|bs|degree|university|college|accredited))"
+    r"|returning\s+to\s+(?:school|your\s+degree|a\s+degree|university|college|full[\s-]?time\s+study|full[\s-]?time\s+education)"
+    r"|must\s+return\s+to\s+(?:school|university|college|your\s+degree)"
+    r"|currently\s+pursuing\s+(?:a\s+|an\s+|your\s+)?(?:degree|bachelor['\u2019]?s|b\.?s\.?|undergraduate|computer\s+science|data\s+science|stem|certificate)"
+    r"|pursuing\s+(?:a\s+|an\s+|your\s+)?(?:bachelor['\u2019]?s|undergraduate|degree|computer\s+science|software\s+engineering|data\s+science|bs|b\.?s\.?)"
+    r"|pursuit\s+of\s+(?:a\s+|an\s+)?(?:bachelor['\u2019]?s|master['\u2019]?s|undergraduate|degree|b\.?s\.?)"
+    r"|students?\s+pursuing\s+(?:a\s+|an\s+)?[\w\s/,-]{2,35}"
+    r"|entering\s+(?:their|your)\s+final\s+year\s+before\s+graduating"
+    r"|rising\s+(?:junior|senior)"
+    r"|graduating\s+(?:in|between|by|after)\s+(?:(?:spring|summer|fall|winter|may|june|july|august|aug|december|dec)\s+)?(?:2027|2028|2029)"
+    r"|expected\s+(?:to\s+graduate|graduation)\s+(?:date\s+)?(?:of\s+|in\s+|between\s+)?(?:(?:spring|summer|fall|winter|may|june|july|august|aug|december|dec)\s+)?(?:2027|2028|2029)"
+    r"|(?:must\s+have\s+|with\s+)?at\s+least\s+(?:one|1)\s+(?:semester|quarter|term)\s+remaining"
+    r"|demand\s+from\s+undergrads"
+    r")",
+    re.IGNORECASE,
+)
+
+# Recent Bachelor's graduate explicitly welcomed
+_INTERN_RECENT_GRAD_RE = re.compile(
+    r"(?:"
+    r"open\s+to\s+recent\s+grad(?:uate)?s?\b"
+    r"|recent\s+grad(?:uate)?s?\s+(?:are\s+)?(?:welcome|encouraged|eligible|may\s+apply)\b"
+    r"|graduated\s+within\s+(?:the\s+)?(?:last|past)\s+\d+"
+    r"|recent\s+grad(?:uate)?s?\s+with\s+(?:a\s+)?(?:bachelor['\u2019]?s|b\.?s\.?|degree)\b"
+    r"|completed\s+(?:a\s+|their\s+|your\s+)?(?:bachelor['\u2019]?s|b\.?s\.?|undergraduate)\s+degree\b"
+    r"|new\s+grad(?:uate)?s?\s+(?:are\s+)?(?:welcome|encouraged|eligible)\b"
+    r"|graduating\s+between\s+[^.;\n]{0,30}2026\b"
+    r"|\brecent\s+(?:college\s+|university\s+)?grad(?:uate)?s?\b(?!\s+and\s+past\s+interns)"
+    r")",
+    re.IGNORECASE,
+)
+
 _ENTRY_TITLE_RE = re.compile(
     r"\b(?:intern(?:ship)?|co-?op|new\s+grad(?:uate)?|entry[\s-]?level|junior|jr\.?|associate|"
     r"early[\s-]?career|university\s+grad(?:uate)?|campus|apprentice|level\s*i\b|\bengineer\s+i\b|"
@@ -393,6 +464,98 @@ def extract_experience_info(title: str, description: str = "") -> dict[str, Any]
 def classify_experience_level(title: str, description: str = "") -> ExperienceLevel:
     """Classify a posting as 'Entry / New Grad', 'Mid', or 'Senior'."""
     return extract_experience_info(title, description)["experience_level"]
+
+
+def is_internship_posting(title: str) -> bool:
+    """Return True if the job title indicates an Intern, Co-op, or Apprenticeship."""
+    return bool(_INTERN_TITLE_RE.search(title or ""))
+
+
+def _extract_snippet(text: str, start: int, end: int, pad: int = 38, max_len: int = 120) -> str:
+    """Extract a clean, compact single-line quote around a regex match."""
+    raw = text[max(0, start - pad) : min(len(text), end + pad)]
+    cleaned = re.sub(r"\s+", " ", raw).strip()
+    if start - pad > 0:
+        cleaned = f"…{cleaned}"
+    if end + pad < len(text):
+        cleaned = f"{cleaned}…"
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 1].rstrip() + "…"
+    return cleaned
+
+
+def classify_internship_eligibility(title: str, description: str = "") -> dict[str, Any]:
+    """Classify internship eligibility for a recent Bachelor's graduate.
+
+    Returns:
+      {
+        "is_internship": bool,
+        "internship_eligibility": str | None,
+        "eligibility_reason": str | None,
+      }
+    """
+    t = (title or "").strip()
+    desc = description or ""
+    if not is_internship_posting(t):
+        return {
+            "is_internship": False,
+            "internship_eligibility": None,
+            "eligibility_reason": None,
+        }
+
+    # 1. Grad-Degree Only (title match first, then description match unless BS+MS/PhD are both listed)
+    tm = _INTERN_GRAD_ONLY_TITLE_RE.search(t)
+    if tm:
+        return {
+            "is_internship": True,
+            "internship_eligibility": INTERN_ELIG_GRAD_ONLY,
+            "eligibility_reason": f'Title: "{_extract_snippet(t, tm.start(), tm.end(), pad=28)}"',
+        }
+
+    for dm in _INTERN_GRAD_ONLY_DESC_RE.finditer(desc):
+        window = desc[max(0, dm.start() - 35) : min(len(desc), dm.end() + 35)]
+        if _BACHELORS_ALSO_OK_RE.search(window):
+            continue
+        return {
+            "is_internship": True,
+            "internship_eligibility": INTERN_ELIG_GRAD_ONLY,
+            "eligibility_reason": _extract_snippet(desc, dm.start(), dm.end()),
+        }
+
+    # 2. Recent Grad OK — check explicit recent-grad permission BEFORE loose enrollment text
+    #    ONLY if there isn't a mandatory "must be enrolled" / "returning to school" requirement.
+    enr_match = _INTERN_ENROLLMENT_DESC_RE.search(desc)
+    rg_match = _INTERN_RECENT_GRAD_RE.search(desc)
+    rg_title_match = re.search(
+        r"\b(?:recent\s+grad(?:uate)?|new\s+grad(?:uate)?)\b", t, re.IGNORECASE
+    )
+
+    if enr_match:
+        return {
+            "is_internship": True,
+            "internship_eligibility": INTERN_ELIG_REQUIRES_ENROLLMENT,
+            "eligibility_reason": _extract_snippet(desc, enr_match.start(), enr_match.end()),
+        }
+
+    if rg_title_match:
+        return {
+            "is_internship": True,
+            "internship_eligibility": INTERN_ELIG_RECENT_GRAD_OK,
+            "eligibility_reason": f'Title: "{_extract_snippet(t, rg_title_match.start(), rg_title_match.end(), pad=24)}"',
+        }
+
+    if rg_match:
+        return {
+            "is_internship": True,
+            "internship_eligibility": INTERN_ELIG_RECENT_GRAD_OK,
+            "eligibility_reason": _extract_snippet(desc, rg_match.start(), rg_match.end()),
+        }
+
+    return {
+        "is_internship": True,
+        "internship_eligibility": INTERN_ELIG_UNCLEAR,
+        "eligibility_reason": "No clear enrollment, grad-degree, or recent-grad phrase detected.",
+    }
 
 
 def is_us_location(location: str, is_remote: bool = False) -> bool:

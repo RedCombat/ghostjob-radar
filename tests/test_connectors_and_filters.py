@@ -18,8 +18,13 @@ from pipeline.filters import (
     EXP_BUCKET_MID,
     EXP_BUCKET_SENIOR,
     EXP_BUCKET_UNSPECIFIED,
+    INTERN_ELIG_GRAD_ONLY,
+    INTERN_ELIG_RECENT_GRAD_OK,
+    INTERN_ELIG_REQUIRES_ENROLLMENT,
+    INTERN_ELIG_UNCLEAR,
     JobFilter,
     classify_experience_level,
+    classify_internship_eligibility,
     extract_experience_info,
 )
 from pipeline.run import parse_args
@@ -363,6 +368,90 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     assert len(payload["tracks"]) == 5
     assert "company_stats" in payload
     assert payload["company_stats"]["Reddit"]["total_open"] == 2
+
+
+def test_classify_internship_eligibility_all_four_states():
+    # Non-internship returns None
+    non_intern = classify_internship_eligibility("Data Engineer", "Currently enrolled in nothing.")
+    assert non_intern["is_internship"] is False
+    assert non_intern["internship_eligibility"] is None
+    assert non_intern["eligibility_reason"] is None
+
+    # 1. Requires Enrollment (various realistic phrasings)
+    e1 = classify_internship_eligibility(
+        "Software Engineer Intern (Summer 2027)",
+        "Must be currently enrolled in a Bachelor's degree in CS and returning to school after the internship.",
+    )
+    assert e1["is_internship"] is True
+    assert e1["internship_eligibility"] == INTERN_ELIG_REQUIRES_ENROLLMENT
+    assert "enrolled" in (e1["eligibility_reason"] or "").lower()
+
+    e2 = classify_internship_eligibility(
+        "Data Science Co-op",
+        "Ideal for rising juniors or rising seniors with at least one semester remaining before graduation.",
+    )
+    assert e2["internship_eligibility"] == INTERN_ELIG_REQUIRES_ENROLLMENT
+
+    e3 = classify_internship_eligibility(
+        "Android Engineer Intern",
+        "Currently pursuing a Bachelor’s or Master’s degree in Computer Science or a related field.",
+    )
+    assert e3["internship_eligibility"] == INTERN_ELIG_REQUIRES_ENROLLMENT
+
+    e4 = classify_internship_eligibility(
+        "Software Engineer, Intern (Summer 2027)",
+        "Expected to graduate between Fall 2027 and Summer 2028, and enrolled at an accredited university.",
+    )
+    assert e4["internship_eligibility"] == INTERN_ELIG_REQUIRES_ENROLLMENT
+
+    # 2. Grad-Degree Only (title and description)
+    g1 = classify_internship_eligibility(
+        "Machine Learning Engineer, PhD Intern",
+        "Work on large-scale recommender systems with our applied research team.",
+    )
+    assert g1["internship_eligibility"] == INTERN_ELIG_GRAD_ONLY
+    assert "PhD" in (g1["eligibility_reason"] or "")
+
+    g2 = classify_internship_eligibility(
+        "Data Scientist Intern",
+        "Qualifications: Currently enrolled in a Master's program in Statistics, CS, or Data Science.",
+    )
+    assert g2["internship_eligibility"] == INTERN_ELIG_GRAD_ONLY
+    assert "Master" in (g2["eligibility_reason"] or "")
+
+    g3 = classify_internship_eligibility(
+        "Applied Scientist Intern",
+        "Currently pursuing a Ph.D. with published research in NLP or computer vision.",
+    )
+    assert g3["internship_eligibility"] == INTERN_ELIG_GRAD_ONLY
+
+    # 3. Recent Grad OK
+    r1 = classify_internship_eligibility(
+        "Data Analyst Apprenticeship",
+        "Open to recent graduates who have completed a Bachelor's degree in a quantitative field.",
+    )
+    assert r1["internship_eligibility"] == INTERN_ELIG_RECENT_GRAD_OK
+    assert "recent graduate" in (r1["eligibility_reason"] or "").lower()
+
+    r2 = classify_internship_eligibility(
+        "Software Engineer Intern",
+        "Recent grads welcome! Graduated within the last 12 months with Python and SQL skills.",
+    )
+    assert r2["internship_eligibility"] == INTERN_ELIG_RECENT_GRAD_OK
+
+    # 4. Unclear (Check Posting) — also verifies "Recent grads and past interns" isn't falsely treated as OK
+    u1 = classify_internship_eligibility(
+        "Software Engineer Intern",
+        "Build backend APIs in Go and PostgreSQL alongside senior mentors for 12 weeks.",
+    )
+    assert u1["internship_eligibility"] == INTERN_ELIG_UNCLEAR
+    assert u1["eligibility_reason"]
+
+    u2 = classify_internship_eligibility(
+        "IT Engineer Intern (Summer 2027), Early Career",
+        "Recent grads and past interns have built a real-time alerting service during their rotation.",
+    )
+    assert u2["internship_eligibility"] == INTERN_ELIG_UNCLEAR
 
 
 def test_cli_defaults_to_live_mode():

@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     min_years_exp INTEGER,
     exp_bucket VARCHAR NOT NULL DEFAULT 'Unspecified',
     cohort_year VARCHAR,
+    internship_eligibility VARCHAR,
+    eligibility_reason VARCHAR,
     risk_reasons_json VARCHAR NOT NULL DEFAULT '[]',
     skills_json VARCHAR NOT NULL DEFAULT '[]'
 );
@@ -122,6 +124,12 @@ class JobStore:
         )
         self.conn.execute(
             "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cohort_year VARCHAR"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS internship_eligibility VARCHAR"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS eligibility_reason VARCHAR"
         )
 
     def close(self) -> None:
@@ -361,6 +369,8 @@ class JobStore:
                     min_years_exp = ?,
                     exp_bucket = ?,
                     cohort_year = ?,
+                    internship_eligibility = ?,
+                    eligibility_reason = ?,
                     risk_reasons_json = ?,
                     near_dup_similarity = ?,
                     near_dup_of = ?,
@@ -374,6 +384,8 @@ class JobStore:
                     job.get("min_years_exp"),
                     job.get("exp_bucket", "Unspecified"),
                     job.get("cohort_year"),
+                    job.get("internship_eligibility"),
+                    job.get("eligibility_reason"),
                     json.dumps(job.get("risk_reasons", [])),
                     float(job.get("near_dup_similarity", 0.0)),
                     job.get("near_dup_of"),
