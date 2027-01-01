@@ -105,12 +105,18 @@ def build_dashboard_payload(
         exp_level = job.get("experience_level") or "Mid"
         exp_bucket = job.get("exp_bucket")
         min_years_exp = job.get("min_years_exp")
+        preferred_years_exp = job.get("preferred_years_exp")
+        exp_reason = job.get("exp_reason")
         cohort_year = job.get("cohort_year")
         if not exp_bucket:
             inferred = extract_experience_info(str(job.get("title") or ""), str(job.get("description") or ""))
             exp_bucket = inferred["exp_bucket"]
             if min_years_exp is None:
                 min_years_exp = inferred["min_years_exp"]
+            if preferred_years_exp is None:
+                preferred_years_exp = inferred["preferred_years_exp"]
+            if not exp_reason:
+                exp_reason = inferred["exp_reason"]
             if not cohort_year:
                 cohort_year = inferred["cohort_year"]
             exp_level = inferred["experience_level"]
@@ -145,7 +151,9 @@ def build_dashboard_payload(
             "role_family": role,
             "experience_level": exp_level,
             "min_years_exp": min_years_exp,
+            "preferred_years_exp": preferred_years_exp,
             "exp_bucket": exp_bucket,
+            "exp_reason": exp_reason,
             "cohort_year": cohort_year,
             "is_internship": is_internship,
             "internship_eligibility": internship_eligibility,

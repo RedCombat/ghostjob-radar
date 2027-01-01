@@ -304,6 +304,87 @@ def test_extract_experience_info_real_world_edge_cases():
     assert twitch["exp_bucket"] in {EXP_BUCKET_MID, EXP_BUCKET_SENIOR}
 
 
+def test_spacex_grc_required_max_and_preferred_section():
+    desc = """\
+SpaceX was founded over 20 years ago with 20+ years serving customers.
+RESPONSIBILITIES:
+Execute security compliance implementation and audits.
+BASIC QUALIFICATIONS:
+Bachelor's degree in computer science, information security, cybersecurity, or in an engineering/STEM discipline
+3+ years of experience in governance, risk management, compliance, or technology audit roles
+1+ years of experience with FedRAMP/IL5 compliance, vulnerability management, and continuous monitoring
+PREFERRED SKILLS AND EXPERIENCE:
+5+ years of security compliance or technology audit-related experience
+Active Top Secret (TS) clearance
+ITAR REQUIREMENTS:
+Applicant must be a U.S. citizen or lawful permanent resident.
+"""
+    info = extract_experience_info("Security Engineer, GRC Federal Frameworks", desc)
+    assert info["min_years_exp"] == 3
+    assert info["exp_bucket"] == EXP_BUCKET_MID
+    assert info["experience_level"] == "Mid"
+    assert info["preferred_years_exp"] == 5
+    assert info["exp_reason"] is not None
+    assert "3+ years of experience in governance" in info["exp_reason"]
+
+
+def test_first_job_ignores_preferred_years_and_handles_one_plus_strictly():
+    # True 0-1 yr role with 2+ years ONLY in Preferred Qualifications stays First Job
+    pref_only_desc = """\
+MINIMUM QUALIFICATIONS:
+Bachelor's degree in Computer Science or related field
+0–1 years of experience with Python and SQL
+PREFERRED QUALIFICATIONS:
+2+ years of experience with Kubernetes and Terraform
+"""
+    info_pref = extract_experience_info("Software Engineer", pref_only_desc)
+    assert info_pref["min_years_exp"] == 0
+    assert info_pref["exp_bucket"] == EXP_BUCKET_FIRST_JOB
+    assert info_pref["preferred_years_exp"] == 2
+
+    # Standalone "1+ years of experience" classifies as Junior (1-2 yr), NOT First Job (0-1 yr)
+    one_plus = extract_experience_info(
+        "Data Analyst",
+        "Requirements:\n1+ years of experience writing SQL queries and building dashboards.",
+    )
+    assert one_plus["min_years_exp"] == 1
+    assert one_plus["exp_bucket"] == EXP_BUCKET_JUNIOR
+
+    # "up to 1 year" stays First Job (0-1 yr)
+    up_to = extract_experience_info(
+        "Associate Analyst",
+        "Requirements:\nUp to 1 year of experience in data analysis.",
+    )
+    assert up_to["min_years_exp"] == 0
+    assert up_to["exp_bucket"] == EXP_BUCKET_FIRST_JOB
+
+    # New-grad title NEVER overrides a required 3+ years under Basic Qualifications
+    ng_override = extract_experience_info(
+        "New Grad Security Engineer",
+        "Basic Qualifications:\n3+ years of experience in security engineering.\nPreferred Qualifications:\n5+ years of cloud security experience.",
+    )
+    assert ng_override["min_years_exp"] == 3
+    assert ng_override["exp_bucket"] == EXP_BUCKET_MID
+    assert ng_override["preferred_years_exp"] == 5
+
+    # New-grad title CAN apply when years only appear in Preferred Qualifications
+    ng_pref = extract_experience_info(
+        "New Grad Software Engineer",
+        "Basic Qualifications:\nBachelor's degree in Computer Science.\nPreferred Qualifications:\n2+ years of industry experience.",
+    )
+    assert ng_pref["min_years_exp"] is None
+    assert ng_pref["preferred_years_exp"] == 2
+    assert ng_pref["exp_bucket"] == EXP_BUCKET_FIRST_JOB
+
+    # Company history phrases are ignored
+    history = extract_experience_info(
+        "Software Engineer",
+        "With 10+ years of company history and 20+ years serving customers, we build reliable software.",
+    )
+    assert history["min_years_exp"] is None
+    assert history["exp_bucket"] == EXP_BUCKET_UNSPECIFIED
+
+
 def test_top_picks_enforces_company_diversity_and_excludes_senior():
     from pipeline.export import build_dashboard_payload
     from pipeline.models import RawJobRecord
@@ -331,7 +412,9 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
             info = extract_experience_info(j["title"], j["description"])
             j["experience_level"] = info["experience_level"]
             j["min_years_exp"] = info["min_years_exp"]
+            j["preferred_years_exp"] = info["preferred_years_exp"]
             j["exp_bucket"] = info["exp_bucket"]
+            j["exp_reason"] = info["exp_reason"]
             j["cohort_year"] = info["cohort_year"]
             if j["company"] == "OldCo":
                 j["ghost_score"] = 52

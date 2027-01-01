@@ -581,9 +581,7 @@ def score_job(
     ):
         exp_info = extract_experience_info(title, description)
         parsed_min = exp_info["min_years_exp"]
-        req_years = max(parsed_min or 0, _extract_max_required_years(description))
-        if (parsed_min is not None and parsed_min >= 3) or req_years >= 4:
-            display_years = parsed_min if (parsed_min is not None and parsed_min >= 3) else req_years
+        if parsed_min is not None and parsed_min >= 3:
             reasons.append(
                 RiskReason(
                     code="entry_level_trap",
@@ -591,7 +589,7 @@ def score_job(
                     points=int(w.get("entry_level_trap", 18)),
                     severity="high",
                     explanation=(
-                        f"Title signals entry-level/junior, but description requires {display_years}+ "
+                        f"Title signals entry-level/junior, but description requires {parsed_min}+ "
                         f"years of experience."
                     ),
                 )

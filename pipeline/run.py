@@ -281,7 +281,9 @@ def run_pipeline(
             exp_info = extract_experience_info(job["title"], job["description"])
             job["experience_level"] = exp_info["experience_level"]
             job["min_years_exp"] = exp_info["min_years_exp"]
+            job["preferred_years_exp"] = exp_info["preferred_years_exp"]
             job["exp_bucket"] = exp_info["exp_bucket"]
+            job["exp_reason"] = exp_info["exp_reason"]
             job["cohort_year"] = exp_info["cohort_year"]
             elig_info = classify_internship_eligibility(job["title"], job["description"])
             job["internship_eligibility"] = elig_info["internship_eligibility"]
