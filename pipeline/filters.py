@@ -21,6 +21,9 @@ INTERN_ELIG_GRAD_ONLY = "Grad-Degree Only"
 INTERN_ELIG_RECENT_GRAD_OK = "Recent Grad OK"
 INTERN_ELIG_UNCLEAR = "Unclear (Check Posting)"
 
+DEGREE_LEVEL_PHD_REQUIRED = "PhD Required"
+DEGREE_LEVEL_MASTERS_REQUIRED = "Master's Required"
+
 _INTERN_TITLE_RE = re.compile(
     r"\b(?:intern(?:ship)?|co-?op|apprentice(?:ship)?)\b",
     re.IGNORECASE,
@@ -148,6 +151,7 @@ _PREFERRED_HEADING_RE = re.compile(
     r"(?:a\s+)?plus(?:es)?|"
     r"desired(?:\s+skills|\s+qualifications?)?|"
     r"what\s+(?:will\s+make\s+you\s+stand\s+out|sets\s+you\s+apart|makes\s+you\s+a\s+great\s+fit|would\s+be\s+a\s+plus)|"
+    r"these\s+qualifications?\s+would\s+be\s+nice\s+to\s+have|"
     r"it['\u2019]?s\s+a\s+plus\s+if\b"
     r")$",
     re.IGNORECASE,
@@ -157,8 +161,8 @@ _OTHER_HEADING_RE = re.compile(
     r"(?:itar|export\s+control|security\s+clearance|clearance|equal\s+opportunity|eeo|accommodations?|disability)\b|"
     r"(?:pay\s+transparency|compensation|salary|benefits|perks|total\s+rewards)\b|"
     r"(?:about|who\s+we\s+are|our\s+(?:mission|team|company|values|culture|benefits|story))\b|"
-    r"(?:(?:key\s+|core\s+|primary\s+)?responsibilities|what\s+you(?:['\u2019]ll|\s+will)\s+do|job\s+duties|duties|role\s+overview|position\s+summary|overview|the\s+role|in\s+this\s+role|your\s+impact|what\s+to\s+expect)\b|"
-    r"(?:how\s+to\s+apply|application\s+process|interview\s+process|hiring\s+process|additional\s+information|work\s+authorization|physical\s+demands|travel|disclaimer)\b"
+    r"(?:(?:key\s+|core\s+|primary\s+)?responsibilities|what\s+you(?:['\u2019]ll|\s+will)\s+(?:do|get\s+to\s+do)|job\s+duties|duties|role\s+overview|position\s+summary|overview|the\s+role|in\s+this\s+role|your\s+impact|what\s+to\s+expect)\b|"
+    r"(?:how\s+to\s+apply|application\s+process|interview\s+process|hiring\s+process|additional\s+information|important\s+information|work\s+authorization|physical\s+demands|travel|disclaimer)\b"
     r")",
     re.IGNORECASE,
 )
@@ -169,7 +173,7 @@ _REQUIRED_HEADING_RE = re.compile(
     r"qualifications?(?:\s+(?:and|&)\s+requirements?)?|"
     r"must[\s-]haves?(?:\s+skills|\s+qualifications?)?|"
     r"required|"
-    r"what\s+you(?:['\u2019]ll|\s+will|\s+need|\s+must)\s+(?:need|bring|have)\b|"
+    r"what\s+you(?:['\u2019]ll|\s+will|\s+need|\s+must)\s+(?:need|bring(?:\s+these\s+qualifications?)?|have)\b|"
     r"what\s+we(?:['\u2019]re|\s+are)\s+looking\s+for\b|"
     r"who\s+you\s+are\b|"
     r"skills\s+(?:and|&)\s+experience|"
@@ -736,6 +740,118 @@ def _extract_snippet(text: str, start: int, end: int, pad: int = 38, max_len: in
     if len(cleaned) > max_len:
         cleaned = cleaned[: max_len - 1].rstrip() + "…"
     return cleaned
+
+
+_GRAD_TITLE_PHD_RE = re.compile(r"\b(?:ph\.?d\.?|doctorate)\b", re.IGNORECASE)
+_GRAD_TITLE_MASTERS_RE = re.compile(
+    r"\b(?:master['\u2019]?s|m\.?s\.?\s+(?:only|grad(?:uate)?|new\s+grad(?:uate)?|intern))\b",
+    re.IGNORECASE,
+)
+_BACHELORS_TOKEN_RE = re.compile(
+    r"\b(?:bachelor['\u2019]?s|b\.?s\.?|b\.?a\.?|undergraduate|bs/ms|bs/ms/phd|b\.?s\.?/m\.?s\.?)\b",
+    re.IGNORECASE,
+)
+_REQ_PHD_LINE_RE = re.compile(
+    r"(?:\b(?:ph\.?d\.?|doctorate)\b)",
+    re.IGNORECASE,
+)
+_REQ_MASTERS_LINE_RE = re.compile(
+    r"(?:\b(?:master['\u2019]?s|m\.?s\.?)\s+(?:degree\s+)?(?:in\b|required\b|only\b|from\b|or\s+ph\.?d\b|or\s+doctorate\b|or\s+higher\b)"
+    r"|\bm\.?s\.?\s+degree\b"
+    r"|\bmaster['\u2019]?s\s+required\b"
+    r"|\bmust\s+hold\s+a\s+master['\u2019]?s\b)",
+    re.IGNORECASE,
+)
+_NON_REQ_DEGREE_LINE_RE = re.compile(
+    r"\b(?:preferred|nice\s+to\s+have|bonus|a\s+plus|plus\b|desired|strongly\s+encouraged|optional|"
+    r"for\s+ph\.?d|for\s+master|years?\s+of\s+[^.\n]{0,40}\(\s*(?:ph\.?d|master)|"
+    r"equivalent\s+(?:work|industry|professional)?\s*experience|in\s+lieu\s+of)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_degree_level(title: str, description: str = "") -> dict[str, Any]:
+    """Detect full-time roles requiring a PhD or Master's degree (with no Bachelor's equivalent).
+
+    Checks ONLY the job title and Required/Basic Qualifications section (never Preferred),
+    so roles accepting a Bachelor's degree (e.g. 'BS/MS' or 'Master's preferred') stay eligible.
+
+    Returns:
+      {
+        "degree_level": str | None,         # "PhD Required" | "Master's Required" | None
+        "is_grad_degree_only": bool,
+        "degree_reason": str | None,
+      }
+    """
+    t = (title or "").strip()
+    desc = description or ""
+
+    # 1. Title check (skip if title also lists BS/Bachelor's/undergrad)
+    if not _BACHELORS_TOKEN_RE.search(t):
+        tm_phd = _GRAD_TITLE_PHD_RE.search(t)
+        if tm_phd:
+            return {
+                "degree_level": DEGREE_LEVEL_PHD_REQUIRED,
+                "is_grad_degree_only": True,
+                "degree_reason": f'Title: "{_extract_snippet(t, tm_phd.start(), tm_phd.end(), pad=28)}"',
+            }
+        tm_ms = _GRAD_TITLE_MASTERS_RE.search(t)
+        if tm_ms:
+            return {
+                "degree_level": DEGREE_LEVEL_MASTERS_REQUIRED,
+                "is_grad_degree_only": True,
+                "degree_reason": f'Title: "{_extract_snippet(t, tm_ms.start(), tm_ms.end(), pad=28)}"',
+            }
+
+    # 2. Required/Basic Qualifications section check (never scan Preferred!)
+    sections = _split_description_sections(desc)
+    if sections["has_required_section"]:
+        req_text = sections["required"]
+    elif sections["has_preferred_section"]:
+        req_text = sections["other"]
+    else:
+        req_text = desc
+
+    req_has_bachelors_line = any(
+        _BACHELORS_TOKEN_RE.search(ln)
+        and not _NON_REQ_DEGREE_LINE_RE.search(ln)
+        and re.search(r"\b(?:degree|bachelor|b\.?s\.?|b\.?a\.?|undergraduate)\b", ln, re.IGNORECASE)
+        for ln in req_text.splitlines()
+    )
+
+    masters_hit: str | None = None
+    for raw_ln in req_text.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if _BACHELORS_TOKEN_RE.search(ln):
+            continue
+        if _NON_REQ_DEGREE_LINE_RE.search(ln):
+            continue
+        # Skip PhD/MS experience-tier comparison bullets like "3+ years (Master's), OR 1+ year (PhD)"
+        if re.search(r"\b\d{1,2}\s*(?:[-–—to]+\s*\d{1,2})?\s*\+?\s*years?\b", ln, re.IGNORECASE):
+            continue
+        if _REQ_PHD_LINE_RE.search(ln):
+            return {
+                "degree_level": DEGREE_LEVEL_PHD_REQUIRED,
+                "is_grad_degree_only": True,
+                "degree_reason": _bullet_snippet(ln, 0, len(ln)),
+            }
+        if masters_hit is None and _REQ_MASTERS_LINE_RE.search(ln):
+            masters_hit = _bullet_snippet(ln, 0, len(ln))
+
+    if masters_hit and not req_has_bachelors_line:
+        return {
+            "degree_level": DEGREE_LEVEL_MASTERS_REQUIRED,
+            "is_grad_degree_only": True,
+            "degree_reason": masters_hit,
+        }
+
+    return {
+        "degree_level": None,
+        "is_grad_degree_only": False,
+        "degree_reason": None,
+    }
 
 
 def classify_internship_eligibility(title: str, description: str = "") -> dict[str, Any]:

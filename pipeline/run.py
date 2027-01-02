@@ -16,11 +16,17 @@ from dotenv import load_dotenv
 from pipeline.connectors import build_connectors
 from pipeline.export import build_dashboard_payload, export_dashboard_data
 from pipeline.filters import (
+    EXP_BUCKET_FIRST_JOB,
+    EXP_BUCKET_JUNIOR,
+    EXP_BUCKET_MID,
+    EXP_BUCKET_SENIOR,
+    EXP_BUCKET_UNSPECIFIED,
     INTERN_ELIG_GRAD_ONLY,
     INTERN_ELIG_RECENT_GRAD_OK,
     INTERN_ELIG_REQUIRES_ENROLLMENT,
     INTERN_ELIG_UNCLEAR,
     JobFilter,
+    classify_degree_level,
     classify_internship_eligibility,
     extract_experience_info,
 )
@@ -115,6 +121,38 @@ def _print_run_digest(
             INTERN_ELIG_GRAD_ONLY,
         ):
             print(f"    - {label:<26} {intern_bk.get(label, 0):>4}")
+
+    track_matrix = payload.get("breakdowns", {}).get("track_exp_matrix", {})
+    if track_matrix:
+        tracks_meta = payload.get("tracks") or []
+        print("\n  Track Breakdown Across Experience Buckets:")
+        print(
+            f"  {'Track':<10} {'0-1 yr':>7} {'1-2 yr':>7} {'0-2 yr':>7} "
+            f"{'Unspec':>7} {'3-4 yr':>7} {'5+ yr':>7} {'Total':>7}"
+        )
+        print(
+            f"  {'-' * 10} {'-' * 7} {'-' * 7} {'-' * 7} "
+            f"{'-' * 7} {'-' * 7} {'-' * 7} {'-' * 7}"
+        )
+        ordered_ids = [t["id"] for t in tracks_meta if t["id"] in track_matrix]
+        for tid in ordered_ids:
+            row = track_matrix[tid]
+            label = next((t.get("label", tid) for t in tracks_meta if t["id"] == tid), tid)
+            print(
+                f"  {label:<10} {row.get(EXP_BUCKET_FIRST_JOB, 0):>7} "
+                f"{row.get(EXP_BUCKET_JUNIOR, 0):>7} {row.get('entry_friendly', 0):>7} "
+                f"{row.get(EXP_BUCKET_UNSPECIFIED, 0):>7} {row.get(EXP_BUCKET_MID, 0):>7} "
+                f"{row.get(EXP_BUCKET_SENIOR, 0):>7} {row.get('total', 0):>7}"
+            )
+        grad_only_fj = sum(
+            1
+            for j in payload.get("jobs", [])
+            if j.get("exp_bucket") == EXP_BUCKET_FIRST_JOB and j.get("is_grad_degree_only")
+        )
+        if grad_only_fj:
+            print(
+                f"  (Note: {grad_only_fj} PhD/Master's-only role(s) in 0-1 yr are hidden by default)"
+            )
 
     top_5 = payload.get("top_picks", [])[:5]
     if top_5:
@@ -285,6 +323,9 @@ def run_pipeline(
             job["exp_bucket"] = exp_info["exp_bucket"]
             job["exp_reason"] = exp_info["exp_reason"]
             job["cohort_year"] = exp_info["cohort_year"]
+            deg_info = classify_degree_level(job["title"], job["description"])
+            job["degree_level"] = deg_info["degree_level"]
+            job["degree_reason"] = deg_info["degree_reason"]
             elig_info = classify_internship_eligibility(job["title"], job["description"])
             job["internship_eligibility"] = elig_info["internship_eligibility"]
             job["eligibility_reason"] = elig_info["eligibility_reason"]
@@ -355,12 +396,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _configure_logging(verbose: bool = False) -> None:
+    """Route DEBUG/INFO to stdout and WARNING/ERROR to stderr so PS 5.1 doesn't flag INFO as NativeCommandError."""
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    for existing in list(root.handlers):
+        root.removeHandler(existing)
+
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
+    stdout_handler.addFilter(lambda rec: rec.levelno < logging.WARNING)
+    stdout_handler.setFormatter(fmt)
+
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setLevel(logging.WARNING)
+    stderr_handler.setFormatter(fmt)
+
+    root.addHandler(stdout_handler)
+    root.addHandler(stderr_handler)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
+    _configure_logging(verbose=args.verbose)
     mode = "demo" if args.demo else "live"
     sources = [s.strip() for s in args.sources.split(",") if s.strip()] if args.sources else None
     run_pipeline(

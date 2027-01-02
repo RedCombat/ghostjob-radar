@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     preferred_years_exp INTEGER,
     exp_bucket VARCHAR NOT NULL DEFAULT 'Unspecified',
     exp_reason VARCHAR,
+    degree_level VARCHAR,
+    degree_reason VARCHAR,
     cohort_year VARCHAR,
     internship_eligibility VARCHAR,
     eligibility_reason VARCHAR,
@@ -129,6 +131,12 @@ class JobStore:
         )
         self.conn.execute(
             "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS exp_reason VARCHAR"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS degree_level VARCHAR"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS degree_reason VARCHAR"
         )
         self.conn.execute(
             "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS cohort_year VARCHAR"
@@ -378,6 +386,8 @@ class JobStore:
                     preferred_years_exp = ?,
                     exp_bucket = ?,
                     exp_reason = ?,
+                    degree_level = ?,
+                    degree_reason = ?,
                     cohort_year = ?,
                     internship_eligibility = ?,
                     eligibility_reason = ?,
@@ -395,6 +405,8 @@ class JobStore:
                     job.get("preferred_years_exp"),
                     job.get("exp_bucket", "Unspecified"),
                     job.get("exp_reason"),
+                    job.get("degree_level"),
+                    job.get("degree_reason"),
                     job.get("cohort_year"),
                     job.get("internship_eligibility"),
                     job.get("eligibility_reason"),

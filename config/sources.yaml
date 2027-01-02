@@ -195,7 +195,7 @@ sources:
       - {slug: 'gusto', name: 'Gusto'}
       - {slug: 'carta', name: 'Carta'}
       - {slug: 'checkr', name: 'Checkr'}
-      - {slug: 'kalshi', name: 'Kalshi'}
+      # - {slug: 'kalshi', name: 'Kalshi'}  # Disabled: HTTP 404 (dead board slug)
       - {slug: 'ripple', name: 'Ripple'}
       - {slug: 'upgrade', name: 'Upgrade'}
       - {slug: 'betterment', name: 'Betterment'}

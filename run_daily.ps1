@@ -44,8 +44,22 @@ if (-not (Test-Path $PythonExe)) {
 }
 
 Add-Content -Path $LogFile -Value "[$Timestamp] Starting ghostjob-radar live run..."
-& $PythonExe @PythonArgs 2>&1 | Tee-Object -FilePath $LogFile -Append
-$ExitCode = $LASTEXITCODE
+$PrevErrorAction = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & $PythonExe @PythonArgs 2>&1 |
+        ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                $_.Exception.Message
+            } else {
+                $_
+            }
+        } |
+        Tee-Object -FilePath $LogFile -Append
+    $ExitCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $PrevErrorAction
+}
 
 if ($ExitCode -eq 0 -and -not $NoSync) {
     $SiteTarget = Join-Path $SiteRepoPath "ghostjob-radar"

@@ -18,11 +18,14 @@ from pipeline.filters import (
     EXP_BUCKET_MID,
     EXP_BUCKET_SENIOR,
     EXP_BUCKET_UNSPECIFIED,
+    DEGREE_LEVEL_MASTERS_REQUIRED,
+    DEGREE_LEVEL_PHD_REQUIRED,
     INTERN_ELIG_GRAD_ONLY,
     INTERN_ELIG_RECENT_GRAD_OK,
     INTERN_ELIG_REQUIRES_ENROLLMENT,
     INTERN_ELIG_UNCLEAR,
     JobFilter,
+    classify_degree_level,
     classify_experience_level,
     classify_internship_eligibility,
     extract_experience_info,
@@ -535,6 +538,49 @@ def test_classify_internship_eligibility_all_four_states():
         "Recent grads and past interns have built a real-time alerting service during their rotation.",
     )
     assert u2["internship_eligibility"] == INTERN_ELIG_UNCLEAR
+
+
+def test_classify_degree_level_excludes_phd_and_masters_only_from_bachelors():
+    # DoorDash PhD-only full-time role
+    dd = classify_degree_level(
+        "Applied Scientist, Experimentation — New Graduate PhD",
+        "BASIC QUALIFICATIONS:\nPhD, or foreign equivalent, in mathematics, statistics, econometrics, computer science, or a related field, completed by the start date.\nPREFERRED QUALIFICATIONS:\nResearch experience in causal inference.",
+    )
+    assert dd["is_grad_degree_only"] is True
+    assert dd["degree_level"] == DEGREE_LEVEL_PHD_REQUIRED
+    assert "PhD" in (dd["degree_reason"] or "")
+
+    # Master's-only full-time role (no Bachelor's option)
+    ms = classify_degree_level(
+        "Research Scientist, Forecasting",
+        "Minimum Qualifications:\nMaster's degree in Statistics, Computer Science, or a quantitative field.\nPython and SQL proficiency.",
+    )
+    assert ms["is_grad_degree_only"] is True
+    assert ms["degree_level"] == DEGREE_LEVEL_MASTERS_REQUIRED
+
+    # Bachelor's OR Master's stays eligible
+    bs_ms = classify_degree_level(
+        "Software Engineer, New Grad",
+        "Requirements:\nA Bachelor's or Master's degree in computer science or a directly related field.",
+    )
+    assert bs_ms["is_grad_degree_only"] is False
+    assert bs_ms["degree_level"] is None
+
+    # Rocket Lab heading style: Master's/PhD only in Preferred stays eligible
+    rl = classify_degree_level(
+        "Spacecraft Propulsion Systems Engineer I",
+        "YOU’LL BRING THESE QUALIFICATIONS:\nBachelor’s degree in an engineering discipline.\nTHESE QUALIFICATIONS WOULD BE NICE TO HAVE:\nMaster's or PhD in engineering.",
+    )
+    assert rl["is_grad_degree_only"] is False
+    assert rl["degree_level"] is None
+
+    # Anduril style: Master's only in Preferred stays eligible
+    an = classify_degree_level(
+        "Mission Systems Engineer, Early Career",
+        "Basic Qualifications:\nBachelor's Degree in STEM.\nPreferred Qualifications:\nMasters Degree in STEM.",
+    )
+    assert an["is_grad_degree_only"] is False
+    assert an["degree_level"] is None
 
 
 def test_cli_defaults_to_live_mode():

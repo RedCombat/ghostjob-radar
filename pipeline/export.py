@@ -20,6 +20,7 @@ from pipeline.filters import (
     INTERN_ELIG_REQUIRES_ENROLLMENT,
     INTERN_ELIG_UNCLEAR,
     JobFilter,
+    classify_degree_level,
     classify_internship_eligibility,
     classify_work_mode,
     extract_experience_info,
@@ -133,9 +134,17 @@ def build_dashboard_payload(
             elig = classify_internship_eligibility(title_str, desc_str)
             internship_eligibility = elig["internship_eligibility"]
             eligibility_reason = elig["eligibility_reason"]
+        degree_level = job.get("degree_level")
+        degree_reason = job.get("degree_reason")
+        if degree_level is None and degree_reason is None:
+            deg_info = classify_degree_level(title_str, desc_str)
+            degree_level = deg_info["degree_level"]
+            degree_reason = deg_info["degree_reason"]
+        is_grad_degree_only = bool(degree_level)
         is_intern_or_phd = bool(
             _INTERN_OR_GRAD_DEG_RE.search(title_str)
             or is_internship
+            or is_grad_degree_only
             or re.search(
                 r"\b(?:ph\.?d\.?\s+(?:required|preferred|degree)|currently\s+enrolled\s+in\s+a\s+ph\.?d)\b",
                 desc_str,
@@ -154,6 +163,9 @@ def build_dashboard_payload(
             "preferred_years_exp": preferred_years_exp,
             "exp_bucket": exp_bucket,
             "exp_reason": exp_reason,
+            "degree_level": degree_level,
+            "degree_reason": degree_reason,
+            "is_grad_degree_only": is_grad_degree_only,
             "cohort_year": cohort_year,
             "is_internship": is_internship,
             "internship_eligibility": internship_eligibility,
@@ -212,10 +224,38 @@ def build_dashboard_payload(
     work_mode_counts: dict[str, int] = {"Remote": 0, "Hybrid": 0, "On-site": 0}
     geocoded_count = 0
     company_ages: dict[str, list[int]] = {}
+    track_exp_matrix: dict[str, dict[str, int]] = {}
+    for t in job_filter.tracks:
+        track_exp_matrix[t["id"]] = {
+            EXP_BUCKET_FIRST_JOB: 0,
+            EXP_BUCKET_JUNIOR: 0,
+            EXP_BUCKET_MID: 0,
+            EXP_BUCKET_SENIOR: 0,
+            EXP_BUCKET_UNSPECIFIED: 0,
+            "entry_friendly": 0,
+            "total": 0,
+        }
     for j in jobs_out:
         exp_counts[j["experience_level"]] = exp_counts.get(j["experience_level"], 0) + 1
         eb = j.get("exp_bucket") or EXP_BUCKET_UNSPECIFIED
         exp_bucket_counts[eb] = exp_bucket_counts.get(eb, 0) + 1
+        rf = j["role_family"]
+        row_m = track_exp_matrix.setdefault(
+            rf,
+            {
+                EXP_BUCKET_FIRST_JOB: 0,
+                EXP_BUCKET_JUNIOR: 0,
+                EXP_BUCKET_MID: 0,
+                EXP_BUCKET_SENIOR: 0,
+                EXP_BUCKET_UNSPECIFIED: 0,
+                "entry_friendly": 0,
+                "total": 0,
+            },
+        )
+        row_m[eb] = row_m.get(eb, 0) + 1
+        row_m["total"] += 1
+        if eb in (EXP_BUCKET_FIRST_JOB, EXP_BUCKET_JUNIOR):
+            row_m["entry_friendly"] += 1
         ie = j.get("internship_eligibility")
         if ie:
             internship_elig_counts[ie] = internship_elig_counts.get(ie, 0) + 1
@@ -254,6 +294,7 @@ def build_dashboard_payload(
             and (j.get("min_years_exp") is None or int(j["min_years_exp"]) < 3)
             and not senior_guard_re.search(j["title"])
             and not j.get("is_intern_or_phd", False)
+            and not j.get("is_grad_degree_only", False)
             and not j.get("is_sales_eng", False)
             and int(j.get("ghost_score", 100)) <= 35
         ]
@@ -313,6 +354,7 @@ def build_dashboard_payload(
             "sources": source_counts,
             "experience_levels": exp_counts,
             "exp_buckets": exp_bucket_counts,
+            "track_exp_matrix": track_exp_matrix,
             "internship_eligibility": internship_elig_counts,
             "work_modes": work_mode_counts,
         },
