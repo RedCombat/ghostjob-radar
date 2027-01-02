@@ -451,7 +451,7 @@ def test_top_picks_enforces_company_diversity_and_excludes_senior():
     assert "work_modes" in payload["breakdowns"]
     assert "exp_buckets" in payload["breakdowns"]
     assert "locations" not in payload["breakdowns"]
-    assert len(payload["tracks"]) == 5
+    assert len(payload["tracks"]) == 6
     assert "company_stats" in payload
     assert payload["company_stats"]["Reddit"]["total_open"] == 2
 

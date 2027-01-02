@@ -35,6 +35,7 @@ from pipeline.quality import format_quality_summary, validate_raw_records
 from pipeline.seed import build_demo_records
 from pipeline.storage import JobStore, save_raw_snapshot
 from scoring.ghost_score import score_jobs
+from scoring.profile_match import load_profile, score_profile_matches
 from scoring.skills import extract_skills
 
 logger = logging.getLogger("ghostjob_radar")
@@ -52,7 +53,7 @@ def _print_run_digest(
     source_stats: list[dict[str, Any]],
     payload: dict[str, Any],
 ) -> None:
-    """Print a crisp terminal digest: per-source counts, new vs seen, and top 5 freshest low-risk jobs."""
+    """Print a crisp terminal digest: per-source counts, new vs seen, and top 5 best-fit low-risk jobs."""
     print()
     print("=" * 72)
     print(f"  GHOSTJOB-RADAR  |  Mode: {report.mode.upper()}  |  Run: {report.run_id}")
@@ -60,12 +61,13 @@ def _print_run_digest(
 
     if source_stats:
         print("\n  Source Breakdown:")
-        print(f"  {'Source':<14} {'Fetched':>8} {'Matched':>8} {'Invalid':>8} {'Notes'}")
-        print(f"  {'-' * 14} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 24}")
+        print(f"  {'Source':<16} {'Fetched':>8} {'Kept':>8} {'Skipped':>8} {'Notes'}")
+        print(f"  {'-' * 16} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 24}")
         for st in source_stats:
+            skipped_cnt = st.get("skipped", max(0, st["fetched"] - st["matched"]))
             print(
-                f"  {st['source']:<14} {st['fetched']:>8} {st['matched']:>8} "
-                f"{st['invalid']:>8} {st['note']}"
+                f"  {st['source']:<16} {st['fetched']:>8} {st['matched']:>8} "
+                f"{skipped_cnt:>8} {st['note']}"
             )
 
     if report.sources_skipped:
@@ -167,9 +169,11 @@ def _print_run_digest(
                 f"{job['title']} — {job['company']} ({loc_lbl}{sal})"
             )
             print(
-                f"     Score: {job['ghost_score']}/100 ({job['risk_tier']}) | "
+                f"     Fit: {job.get('resume_fit_score', 0)}% | Ghost: {job['ghost_score']}/100 ({job['risk_tier']}) | "
                 f"Age: {job['days_open']}d | Source: {job['source']}"
             )
+            if job.get("fit_reason"):
+                print(f"     {job['fit_reason']}")
             print(f"     {job['url']}")
 
     print("=" * 72)
@@ -329,6 +333,8 @@ def run_pipeline(
             elig_info = classify_internship_eligibility(job["title"], job["description"])
             job["internship_eligibility"] = elig_info["internship_eligibility"]
             job["eligibility_reason"] = elig_info["eligibility_reason"]
+        profile = load_profile()
+        score_profile_matches(all_jobs, profile=profile)
         score_jobs(all_jobs, cfg.get("scoring", {}))
         store.update_enrichments(all_jobs)
 

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ghostjob-radar — CS &amp; Data Job Integrity Board</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%230b0f17'/%3E%3Ccircle cx='12' cy='12' r='8.5' stroke='%2338bdf8' stroke-width='1.5' opacity='0.55'/%3E%3Ccircle cx='12' cy='12' r='4.5' stroke='%2334d399' stroke-width='1.5' opacity='0.8'/%3E%3Cpath d='M12 12L18 6.5' stroke='%2338bdf8' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='1.8' fill='%2338bdf8'/%3E%3Ccircle cx='17' cy='7.4' r='1.5' fill='%23ef4444'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -57,16 +58,17 @@
       </div>
     </section>
 
-    <!-- Top 10 Freshest Low-Risk Picks -->
+    <!-- Top 10 Best Resume Match Picks -->
     <section class="card picks-card" aria-label="Top 10 Picks">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Top 10 Picks — First Job (0–1 yr) &amp; Low Ghost Risk (Max 1 per Company · Risk ≤ 35)</h2>
-          <p class="card-subtitle">Strictly 0–1 yr roles by default (excludes Interns, Co-ops, PhD, Sales Eng, &amp; 3+ yr requirements) · prioritizes immediate start → lowest risk → freshness</p>
+          <h2 class="card-title">Top 10 Picks — Best Resume Match &amp; Low Ghost Risk (Max 1 per Company · Risk ≤ 35)</h2>
+          <p class="card-subtitle">Ranked by Resume Fit Score (Python/SQL/R/CS stack) · 0–1 yr by default · excludes Interns, Co-ops, PhD, Sales Eng, Tier-1 Support, &amp; 3+ yr requirements</p>
         </div>
         <div class="picks-controls">
           <div id="picks-scope-group" class="segmented" role="group" aria-label="Top 10 role scope">
-            <button class="picks-scope-btn active" data-scope="all">All Roles</button>
+            <button class="picks-scope-btn active" data-scope="best_fit">Best Resume Match</button>
+            <button class="picks-scope-btn" data-scope="all">All Roles</button>
             <button class="picks-scope-btn" data-scope="data">Data Roles</button>
           </div>
           <label class="toggle-pill" title="Allow Junior (1–2 yr) roles alongside First Job (0–1 yr) roles in Top 10">
@@ -246,6 +248,21 @@
         <!-- Quick Track Pills (rendered dynamically from config/sources.yaml) -->
         <div id="track-pills-row" class="track-pills-row" role="group" aria-label="Role track filter"></div>
 
+        <!-- Quick Profile Filter Toggles -->
+        <div class="profile-toggles-row" aria-label="Resume matching toggles">
+          <button type="button" id="best-fit-tab-btn" class="exp-btn best-fit-btn active" title="Sort postings by highest Resume Fit Score first">
+            &#9733; Best Resume Match
+          </button>
+          <label class="toggle-pill" title="Include widened analyst & junior dev titles (Business, Operations, BI, Risk, Systems, Research, QA) alongside strict DA/DE/DS/AE">
+            <input id="show-all-matching-titles" type="checkbox" checked />
+            <span>Show All Matching Titles (incl. Business / Ops / BI / Jr Dev)</span>
+          </label>
+          <label class="toggle-pill" title="Hide pure Tier-1 IT Help Desk, Desktop Support, Call Center, Geek Squad, or non-tech Customer Support roles unless they require Python/SQL/R">
+            <input id="hide-support-noise" type="checkbox" checked />
+            <span>Hide Help Desk / Tier-1 Support</span>
+          </label>
+        </div>
+
         <!-- Quick Experience Level Pills (defaults to First Job 0–1 yr, All Levels 1 click away) -->
         <div id="exp-pills-row" class="exp-pills-row" role="group" aria-label="Quick experience level filter">
           <span class="filter-label">Experience</span>
@@ -320,13 +337,14 @@
             <div class="filter-group drawer-item">
               <label for="sort-select" class="filter-label">Sort By</label>
               <select id="sort-select" class="select" aria-label="Sort postings">
+                <option value="resume_fit_score:desc">Resume Fit: High → Low</option>
                 <option value="ghost_score:asc">Risk: Low → High</option>
                 <option value="ghost_score:desc">Risk: High → Low</option>
                 <option value="days_open:asc">Freshest First</option>
                 <option value="days_open:desc">Oldest First</option>
                 <option value="annual_salary_mid:desc">Highest Salary</option>
                 <option value="distance:asc">Nearest First</option>
-                <option value="skill_match:desc">Best Skill Match</option>
+                <option value="skill_match:desc">Best Custom Skill Match</option>
               </select>
             </div>
 
@@ -350,6 +368,7 @@
           <thead>
             <tr>
               <th class="sortable" data-sort="company">Role / Company &#8693;</th>
+              <th class="sortable" data-sort="resume_fit_score">Fit &#8693;</th>
               <th class="sortable" data-sort="role_family">Track &#8693;</th>
               <th>Location / Source</th>
               <th class="sortable" data-sort="annual_salary_mid">Salary &#8693;</th>
@@ -364,8 +383,8 @@
     </section>
 
     <footer>
-      <span>ghostjob-radar · Public APIs only (Remotive, Arbeitnow, USAJobs, Greenhouse, Lever, Ashby)</span>
-      <span>Storage: DuckDB · Scoring: Deterministic + TF-IDF Cosine Similarity · Static Zero-Backend UI</span>
+      <span>ghostjob-radar · Public APIs: Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Pinpoint, <a href="https://www.usajobs.gov" target="_blank" rel="noopener noreferrer">USAJobs</a>, <a href="https://remotive.com" target="_blank" rel="noopener noreferrer">Remotive</a>, <a href="https://www.arbeitnow.com" target="_blank" rel="noopener noreferrer">Arbeitnow</a>, <a href="https://www.themuse.com" target="_blank" rel="noopener noreferrer">The Muse</a>, <a href="https://himalayas.app" target="_blank" rel="noopener noreferrer">Himalayas</a>, <a href="https://jobicy.com" target="_blank" rel="noopener noreferrer">Jobicy</a>, <a href="https://www.adzuna.com" target="_blank" rel="noopener noreferrer">Adzuna</a></span>
+      <span>Storage: DuckDB · Scoring: Resume Fit + Ghost Risk + TF-IDF · Static Zero-Backend UI</span>
     </footer>
   </div>
 

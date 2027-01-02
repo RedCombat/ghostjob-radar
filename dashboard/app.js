@@ -30,7 +30,18 @@
     { id: "DE", label: "DE", short_label: "DE", color: "#34d399", group: "data", group_label: "Data & Analytics" },
     { id: "DS", label: "DS", short_label: "DS", color: "#a78bfa", group: "data", group_label: "Data & Analytics" },
     { id: "AE", label: "AE", short_label: "AE", color: "#fbbf24", group: "data", group_label: "Data & Analytics" },
+    { id: "BA", label: "Biz / Ops", short_label: "BA", color: "#22d3ee", group: "expanded", group_label: "Business & Ops" },
   ];
+
+  const SOURCE_ATTRIBUTIONS = {
+    himalayas: { label: "Himalayas", url: "https://himalayas.app" },
+    jobicy: { label: "Jobicy", url: "https://jobicy.com" },
+    remotive: { label: "Remotive", url: "https://remotive.com" },
+    arbeitnow: { label: "Arbeitnow", url: "https://www.arbeitnow.com" },
+    themuse: { label: "The Muse", url: "https://www.themuse.com" },
+    adzuna: { label: "Adzuna", url: "https://www.adzuna.com" },
+    usajobs: { label: "USAJobs", url: "https://www.usajobs.gov" },
+  };
 
   const EXP_BUCKET_FIRST_JOB = "First Job (0–1 yr)";
   const EXP_BUCKET_JUNIOR = "Junior (1–2 yr)";
@@ -68,15 +79,19 @@
     maxScore: 100,
     mySkillsRaw: "",
     mySkills: [],
-    sortBy: "ghost_score",
-    sortDir: "asc",
+    sortBy: "resume_fit_score",
+    sortDir: "desc",
     drawerOpen: false,
+
+    // Resume profile toggles
+    showAllMatchingTitles: true,
+    hideSupportNoise: true,
 
     // Table & widget state
     visibleLimit: PAGE_SIZE,
     expandedUid: null,
     skillMetric: "count", // "count" | "pct"
-    picksScope: "all",    // "all" | "data"
+    picksScope: "best_fit", // "best_fit" | "all" | "data"
     picksAllowJunior: false,
     picksIncludeSenior: false,
     picksIncludeInterns: false,
@@ -431,6 +446,45 @@
     return `<span class="badge-role" style="background:${bg};color:${escapeHtml(t.color)};border:1px solid ${bd};">${escapeHtml(t.short_label || t.id)}</span>`;
   }
 
+  function fitScoreVal(job) {
+    const v = Number(job.resume_fit_score);
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0;
+  }
+
+  function fitBadge(job) {
+    const score = fitScoreVal(job);
+    const cls = score >= 55 ? "fit-high" : score >= 30 ? "fit-mid" : "fit-low";
+    const titleAttr = job.fit_reason ? ` title="${escapeHtml(job.fit_reason)}"` : "";
+    return `<span class="fit-badge ${cls}"${titleAttr}>${score}% Fit</span>`;
+  }
+
+  function matchedSkillPills(job, maxPills = 5) {
+    const core = Array.isArray(job.matched_core_skills) ? job.matched_core_skills : [];
+    const sec = Array.isArray(job.matched_secondary_skills) ? job.matched_secondary_skills : [];
+    const coreSet = new Set(core.map((s) => String(s).toLowerCase()));
+    const combined = [...core, ...sec.filter((s) => !coreSet.has(String(s).toLowerCase()))];
+    if (!combined.length) return "";
+    const shown = combined.slice(0, maxPills);
+    const extra = combined.length - shown.length;
+    const pills = shown
+      .map((s) => {
+        const isCore = coreSet.has(String(s).toLowerCase());
+        return `<span class="fit-pill ${isCore ? "fit-pill-core" : "fit-pill-sec"}">${escapeHtml(s)}</span>`;
+      })
+      .join("");
+    const more = extra > 0 ? `<span class="fit-pill fit-pill-sec">+${extra}</span>` : "";
+    return `<div class="fit-pills">${pills}${more}</div>`;
+  }
+
+  function formatSourceLink(source) {
+    const key = String(source || "").toLowerCase();
+    const meta = (state.data?.source_attributions || SOURCE_ATTRIBUTIONS)[key];
+    if (meta && meta.url) {
+      return `<a class="source-attr-link" href="${escapeHtml(meta.url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">${escapeHtml(meta.label || source)}</a>`;
+    }
+    return escapeHtml(source || "");
+  }
+
   function workModeTag(job) {
     const wm = job.work_mode || (job.is_remote ? "Remote" : "On-site");
     if (wm === "Remote") return '<span class="tag-remote">Remote</span>';
@@ -580,6 +634,8 @@
 
     for (const job of state.data?.jobs || []) {
       if (state.role !== "ALL" && job.role_family !== state.role) continue;
+      if (!state.showAllMatchingTitles && job.role_family === "BA") continue;
+      if (state.hideSupportNoise && job.is_support_noise) continue;
       if (!matchesExpFilter(job, state.level)) continue;
       if (
         state.level === EXP_BUCKET_FIRST_JOB &&
@@ -639,6 +695,7 @@
           job.experience_level || "",
           job.exp_bucket || "",
           job.exp_reason || "",
+          job.fit_reason || "",
           job.degree_level || "",
           job.degree_reason || "",
           job.cohort_year ? `${job.cohort_year} grad` : "",
@@ -646,6 +703,7 @@
           job.eligibility_reason || "",
           job.source || "",
           ...(job.skills || []),
+          ...(job.matched_skills || []),
         ]
           .join(" ")
           .toLowerCase();
@@ -660,6 +718,13 @@
       const a = ea.job;
       const b = eb.job;
       const k = state.sortBy;
+      if (k === "resume_fit_score") {
+        const fa = fitScoreVal(a);
+        const fb = fitScoreVal(b);
+        if (fa !== fb) return (fa - fb) * dir;
+        if (a.ghost_score !== b.ghost_score) return a.ghost_score - b.ghost_score;
+        return (Number(a.days_open) || 0) - (Number(b.days_open) || 0);
+      }
       if (k === "distance") {
         const da = ea.dist ?? Infinity;
         const db = eb.dist ?? Infinity;
@@ -784,7 +849,7 @@
   function syncExpFilterUI() {
     const sel = el("level-filter");
     if (sel) sel.value = state.level;
-    document.querySelectorAll(".exp-btn").forEach((b) => {
+    document.querySelectorAll(".exp-btn[data-exp]").forEach((b) => {
       b.classList.toggle("active", b.dataset.exp === state.level);
     });
   }
@@ -1067,6 +1132,8 @@
     const candidates = (state.data?.jobs || []).filter((job) => {
       if (getJobStatus(job) === "hidden") return false;
       if (Number(job.ghost_score) > 35) return false;
+      if (!state.showAllMatchingTitles && job.role_family === "BA") return false;
+      if (state.hideSupportNoise && job.is_support_noise) return false;
       if (state.picksScope === "data" && !state.dataRoleIds.has(job.role_family)) return false;
       if (SALES_ENG_RE.test(job.title || "") || job.is_sales_eng) return false;
       if (!passesInternshipGate(job)) return false;
@@ -1090,9 +1157,13 @@
       return true;
     });
 
-    // Prioritize First Job (0–1 yr) -> actively hiring / immediate start (not 2027 cohort)
-    // -> lowest ghost_score -> freshest days_open -> mild boost for disclosed salary.
+    // When "Best Resume Match" tab is active, rank primarily by Resume Fit Score (0–100) then ghost_score / freshness.
     candidates.sort((a, b) => {
+      if (state.picksScope === "best_fit") {
+        const fitDiff = fitScoreVal(b) - fitScoreVal(a);
+        if (fitDiff !== 0) return fitDiff;
+      }
+
       const ba = bucketRank(a);
       const bb = bucketRank(b);
       if (ba !== bb) return ba - bb;
@@ -1150,8 +1221,11 @@
               ${workModeTag(job)}
               ${job.city_label ? `<span class="dim">${escapeHtml(job.city_label)}</span>` : ""}
             </div>
+            ${matchedSkillPills(job, 5)}
+            ${job.fit_reason ? `<div class="fit-reason-line">${escapeHtml(job.fit_reason)}</div>` : ""}
           </div>
           <div class="pick-right">
+            ${fitBadge(job)}
             <span class="score-pill tier-${escapeHtml(job.risk_tier)}">${job.ghost_score} · ${escapeHtml(job.risk_tier)}</span>
             <span class="mono dim" style="font-size:11px;">${job.days_open}d · ${escapeHtml(job.source)}</span>
           </div>
@@ -1179,6 +1253,8 @@
       "status",
       "title",
       "company",
+      "resume_fit_score",
+      "fit_reason",
       "role_family",
       "exp_bucket",
       "min_years_exp",
@@ -1212,6 +1288,8 @@
           getJobStatus(j) || "active",
           j.title,
           j.company,
+          fitScoreVal(j),
+          j.fit_reason || "",
           j.role_family,
           j.exp_bucket || EXP_BUCKET_UNSPECIFIED,
           j.min_years_exp ?? "",
@@ -1290,7 +1368,7 @@
 
     if (!totalFiltered) {
       tbody.innerHTML =
-        '<tr><td colspan="6" class="empty-state">No postings match your current filters.</td></tr>';
+        '<tr><td colspan="7" class="empty-state">No postings match your current filters.</td></tr>';
       renderPagination(0, 0);
       return;
     }
@@ -1357,7 +1435,7 @@
 
           detailRow = `
             <tr class="detail-row">
-              <td colspan="6">
+              <td colspan="7">
                 <div class="detail-panel">
                   <div class="detail-section">
                     <h4>Ghost &amp; Scam Risk Breakdown (${job.ghost_score}/100 · ${escapeHtml(job.risk_tier)})</h4>
@@ -1366,12 +1444,13 @@
                     ${reasonsHtml}
                   </div>
                   <div class="detail-section">
-                    <h4>Extracted Skills</h4>
+                    <h4>Resume Fit (${fitScoreVal(job)}%) &amp; Extracted Skills</h4>
+                    ${job.fit_reason ? `<div class="fit-reason-line" style="margin-bottom:8px;">${escapeHtml(job.fit_reason)}</div>` : ""}
                     <div class="skill-chips">${skillsHtml}</div>
                     <h4>Posting Metadata</h4>
                     <div class="meta-grid">
                       <div style="grid-column:1/-1;"><span class="lbl">Experience Bucket</span>${escapeHtml(jobExpBucket(job))}${job.min_years_exp != null ? ` (min ${job.min_years_exp} yr)` : ""}${job.preferred_years_exp != null ? ` <span class="dim">· pref ${job.preferred_years_exp}+ yr</span>` : ""}${job.degree_level ? ` · <span class="deg-req-note">${escapeHtml(job.degree_level)}</span>` : ""}${job.exp_reason ? `<div class="exp-reason-quote">&ldquo;${escapeHtml(job.exp_reason)}&rdquo;</div>` : ""}${job.degree_reason ? `<div class="exp-reason-quote">Degree: &ldquo;${escapeHtml(job.degree_reason)}&rdquo;</div>` : ""}</div>
-                      <div><span class="lbl">Source Feed</span>${escapeHtml(job.source)}</div>
+                      <div><span class="lbl">Source Feed</span>${formatSourceLink(job.source)}</div>
                       <div><span class="lbl">Work Mode</span>${escapeHtml(job.work_mode || (job.is_remote ? "Remote" : "On-site"))}</div>
                       <div><span class="lbl">Primary Location</span>${escapeHtml(job.city_label || job.location)}</div>
                       ${distMeta}
@@ -1415,16 +1494,18 @@
             <td>
               <div class="job-title"><span class="chevron">&#9654;</span>${escapeHtml(job.title)}${matchBadge}</div>
               <div class="job-sub">${escapeHtml(job.company)} · ${levelTag(job)}${repostTag}</div>
+              ${matchedSkillPills(job, 6)}
               <div class="status-actions">
                 <button type="button" class="act-pill ${jobStatus === "saved" ? "active-saved" : ""}" data-action="saved" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "saved" ? "★ Saved" : "Save"}</button>
                 <button type="button" class="act-pill ${jobStatus === "applied" ? "active-applied" : ""}" data-action="applied" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "applied" ? "✓ Applied" : "Applied"}</button>
                 <button type="button" class="act-pill ${jobStatus === "hidden" ? "active-hidden" : ""}" data-action="hidden" data-uid="${escapeHtml(job.job_uid)}">${jobStatus === "hidden" ? "Unhide" : "Hide"}</button>
               </div>
             </td>
+            <td>${fitBadge(job)}</td>
             <td>${getTrackBadge(job.role_family)}</td>
             <td>
               <div>${formatLocationDisplay(job)} ${workModeTag(job)} ${distanceTag(dist)}</div>
-              <div class="job-sub">${escapeHtml(job.source)}</div>
+              <div class="job-sub">${formatSourceLink(job.source)}</div>
             </td>
             <td class="mono">${formatSalaryRange(job)}</td>
             <td class="mono">${formatAge(job.days_open)}</td>
@@ -1645,7 +1726,7 @@
       renderAll();
     });
 
-    document.querySelectorAll(".exp-btn").forEach((btn) => {
+    document.querySelectorAll(".exp-btn[data-exp]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.level = btn.dataset.exp;
         state.visibleLimit = PAGE_SIZE;
@@ -1694,12 +1775,54 @@
 
     const sortSelect = el("sort-select");
     sortSelect.value = `${state.sortBy}:${state.sortDir}`;
+    const syncBestFitBtn = () => {
+      const bf = el("best-fit-tab-btn");
+      if (bf) bf.classList.toggle("active", state.sortBy === "resume_fit_score" && state.sortDir === "desc");
+    };
+    syncBestFitBtn();
+
     sortSelect.addEventListener("change", (e) => {
       const [key, dir] = e.target.value.split(":");
       state.sortBy = key;
       state.sortDir = dir || "desc";
+      syncBestFitBtn();
       renderAll();
     });
+
+    const bestFitBtn = el("best-fit-tab-btn");
+    if (bestFitBtn) {
+      bestFitBtn.addEventListener("click", () => {
+        state.sortBy = "resume_fit_score";
+        state.sortDir = "desc";
+        sortSelect.value = "resume_fit_score:desc";
+        syncBestFitBtn();
+        renderAll();
+      });
+    }
+
+    const showAllTitlesChk = el("show-all-matching-titles");
+    if (showAllTitlesChk) {
+      showAllTitlesChk.checked = state.showAllMatchingTitles;
+      showAllTitlesChk.addEventListener("change", (e) => {
+        state.showAllMatchingTitles = Boolean(e.target.checked);
+        state.visibleLimit = PAGE_SIZE;
+        state.expandedUid = null;
+        renderTopPicks();
+        renderAll();
+      });
+    }
+
+    const hideSupportChk = el("hide-support-noise");
+    if (hideSupportChk) {
+      hideSupportChk.checked = state.hideSupportNoise;
+      hideSupportChk.addEventListener("change", (e) => {
+        state.hideSupportNoise = Boolean(e.target.checked);
+        state.visibleLimit = PAGE_SIZE;
+        state.expandedUid = null;
+        renderTopPicks();
+        renderAll();
+      });
+    }
 
     el("reset-btn").addEventListener("click", () => {
       state.role = "ALL";
@@ -1714,8 +1837,11 @@
       state.statusFilter = "ACTIVE";
       state.maxScore = 100;
       state.search = "";
-      state.sortBy = "ghost_score";
-      state.sortDir = "asc";
+      state.sortBy = "resume_fit_score";
+      state.sortDir = "desc";
+      state.showAllMatchingTitles = true;
+      state.hideSupportNoise = true;
+      state.picksScope = "best_fit";
       state.visibleLimit = PAGE_SIZE;
       state.expandedUid = null;
       state.picksAllowJunior = false;
@@ -1731,7 +1857,7 @@
       el("salary-filter").value = "0";
       el("include-undisclosed-salary").checked = true;
       el("status-filter").value = "ACTIVE";
-      el("sort-select").value = "ghost_score:asc";
+      el("sort-select").value = "resume_fit_score:desc";
       el("score-filter").value = "100";
       el("score-val").textContent = "100";
       el("picks-allow-junior").checked = false;
@@ -1740,6 +1866,12 @@
       el("show-enrollment-wrap").hidden = true;
       el("picks-include-senior").checked = false;
       el("show-grad-roles").checked = false;
+      if (showAllTitlesChk) showAllTitlesChk.checked = true;
+      if (hideSupportChk) hideSupportChk.checked = true;
+      document.querySelectorAll(".picks-scope-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.scope === "best_fit");
+      });
+      syncBestFitBtn();
       syncExpFilterUI();
       renderTrackPills();
       renderRadiusUI();
@@ -1756,6 +1888,7 @@
           state.sortBy = key;
           state.sortDir = key === "company" ? "asc" : "desc";
         }
+        syncBestFitBtn();
         renderAll();
       });
     });

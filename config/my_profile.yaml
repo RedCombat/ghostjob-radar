@@ -1,0 +1,105 @@
+# Personal Resume / Skill-Profile Configuration for ghostjob-radar
+# Edit these lists anytime to re-rank every ingested job for your own stack — no Python edits required.
+
+profile:
+  name: "CS & Data Science New Grad"
+  description: "Entry-friendly roles matching core Python/SQL/R/ML/analytics skills across data, BI, operations, QA, and junior SWE."
+
+# Core skills (highest weight in Resume Fit Score)
+# Roles mentioning Python, SQL, or R receive a strong anchor bonus so analyst/ops roles float to the top.
+core_skills:
+  - Python
+  - SQL
+  - R
+  - Pandas
+  - NumPy
+  - Scikit-learn
+  - Excel
+  - Data Visualization
+  - Statistics
+  - Git
+
+# Extra anchor bonus when any of these foundational languages appear in the posting
+anchor_skills:
+  - Python
+  - SQL
+  - R
+
+# Secondary / bonus skills
+secondary_skills:
+  - TensorFlow
+  - Keras
+  - Matplotlib
+  - Seaborn
+  - NLP
+  - TF-IDF
+  - K-Means
+  - Java
+  - Go
+  - C
+  - JavaScript
+  - HTML/CSS
+  - MySQL
+  - FastAPI
+  - REST API
+  - Linux
+  - Power BI
+  - Tableau
+  - ETL
+  - Jupyter
+
+# Target role families (used for profile alignment & widening ingestion beyond strict DA/DE/DS/AE)
+target_role_families:
+  - "Business Analyst"
+  - "Business Intelligence (BI) Analyst"
+  - "Reporting Analyst"
+  - "Operations Analyst"
+  - "Data Quality / Governance Analyst"
+  - "Product Analyst"
+  - "Quantitative / Risk Analyst"
+  - "Database / SQL Analyst"
+  - "Systems Analyst"
+  - "Junior Software Developer / Engineer"
+  - "QA / Test Automation Engineer"
+  - "Technical / Solutions Analyst"
+  - "Research Analyst"
+
+# Soft deprioritize / exclude pure Tier-1 support titles UNLESS the job explicitly requires Python/SQL/R
+support_noise:
+  toggle_default_hide: true
+  exempt_skills:
+    - Python
+    - SQL
+    - R
+  title_patterns:
+    - '\bhelp\s*desk\b'
+    - '\bservice\s*desk\b'
+    - '\bdesktop\s+support\b'
+    - '\btech(?:nical)?\s+support\s+(?:tier\s*1|level\s*1|i\b|representative|rep|specialist|agent)\b'
+    - '\bcall\s+center\b'
+    - '\bcontact\s+center\b'
+    - '\bgeek\s+squad\b'
+    - '\bcustomer\s+(?:support|service|care)\s+(?:representative|rep|specialist|agent|associate|coordinator)\b'
+    - '\bcustomer\s+support\b(?!.*\bengineer\b)'
+    - '\bclient\s+support\s+(?:specialist|rep|representative|agent)\b'
+    - '\btier[\s-]*1\s+(?:it|support|help|tech)\b'
+    - '\bit\s+support\s+(?:technician|specialist|rep|agent)\b'
+    - '\bend[\s-]?user\s+support\b'
+    - '\bfield\s+technician\b'
+
+# Scoring weights (0–100 Resume Fit Score)
+weights:
+  core_skill_points: 11          # per matched core skill
+  core_skill_cap: 52             # max points from core skill count
+  anchor_bonus_each: 5           # extra bonus per anchor skill (Python / SQL / R)
+  anchor_bonus_cap: 14           # max anchor bonus
+  secondary_skill_points: 4      # per matched secondary skill
+  secondary_skill_cap: 22        # max points from secondary skills
+  target_title_bonus: 8          # matches a target role family title
+  first_job_boost: 10            # 0–1 yr / New Grad / 0 yrs
+  junior_boost: 6                # 1–2 yrs
+  unspecified_exp_adj: 0         # unspecified years
+  mid_exp_penalty: -14           # 3–4 yrs required
+  senior_exp_penalty: -26        # 5+ yrs or Senior/Staff/Principal title
+  grad_degree_penalty: -20       # PhD / Master's required (no BS option)
+  support_noise_penalty: -28     # pure Tier-1 support without Python/SQL/R

@@ -197,6 +197,12 @@ def build_dashboard_payload(
             "risk_tier": tier,
             "risk_reasons": job.get("risk_reasons", []),
             "skills": job.get("skills", []),
+            "resume_fit_score": int(job.get("resume_fit_score", 0)),
+            "matched_skills": job.get("matched_skills", []),
+            "matched_core_skills": job.get("matched_core_skills", []),
+            "matched_secondary_skills": job.get("matched_secondary_skills", []),
+            "fit_reason": str(job.get("fit_reason") or ""),
+            "is_support_noise": bool(job.get("is_support_noise", False)),
         }
         if geo_points:
             row_obj["geo_points"] = geo_points
@@ -277,9 +283,8 @@ def build_dashboard_payload(
             "pct_stale_60d": round((stale_60 / total_open) * 100, 1) if total_open else 0.0,
         }
 
-    # Rank Top 10 diverse (max 1 per company), defaulting strictly to First Job (0–1 yr),
-    # excluding Senior/Staff/Principal/Lead/Director, Mid (3+ yr), PhD/Internships, Sales Engineers, and risk > 35.
-    # Priority: actively hiring / immediate start (no future 2027+ cohort) -> lowest ghost_score -> freshness -> disclosed salary.
+    # Rank Top 10 diverse (max 1 per company), defaulting to Best Resume Match (0–1 yr, Low Ghost Risk <= 35),
+    # excluding Senior/Staff/Principal/Lead/Director, Mid (3+ yr), PhD/Internships, Sales Engineers, and Tier-1 Support noise.
     senior_guard_re = re.compile(
         r"\b(?:staff|principal|lead|director|senior|sr\.?|vp|head\s+of|manager)\b",
         re.IGNORECASE,
@@ -296,11 +301,13 @@ def build_dashboard_payload(
             and not j.get("is_intern_or_phd", False)
             and not j.get("is_grad_degree_only", False)
             and not j.get("is_sales_eng", False)
+            and not j.get("is_support_noise", False)
             and int(j.get("ghost_score", 100)) <= 35
         ]
         ordered = sorted(
             candidates,
             key=lambda j: (
+                -int(j.get("resume_fit_score", 0)),
                 1 if str(j.get("cohort_year") or "") >= "2027" else 0,
                 j["ghost_score"],
                 j["days_open"],
@@ -334,16 +341,32 @@ def build_dashboard_payload(
         r["started_at"] = _serialize_dt(r.get("started_at"))
         r["finished_at"] = _serialize_dt(r.get("finished_at"))
 
+    avg_fit = round(sum(int(j.get("resume_fit_score", 0)) for j in jobs_out) / total, 1) if total else 0.0
+    high_fit_count = sum(1 for j in jobs_out if int(j.get("resume_fit_score", 0)) >= 40)
+
+    source_attributions = {
+        "himalayas": {"label": "Himalayas", "url": "https://himalayas.app"},
+        "jobicy": {"label": "Jobicy", "url": "https://jobicy.com"},
+        "remotive": {"label": "Remotive", "url": "https://remotive.com"},
+        "arbeitnow": {"label": "Arbeitnow", "url": "https://www.arbeitnow.com"},
+        "themuse": {"label": "The Muse", "url": "https://www.themuse.com"},
+        "adzuna": {"label": "Adzuna", "url": "https://www.adzuna.com"},
+        "usajobs": {"label": "USAJobs", "url": "https://www.usajobs.gov"},
+    }
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mode": mode,
         "tracks": job_filter.tracks,
         "default_location": geo.default_location,
+        "source_attributions": source_attributions,
         "kpis": {
             "total_active": total,
             "fresh_low_risk_count": fresh_low_risk,
             "fresh_low_risk_pct": fresh_pct,
             "avg_ghost_score": avg_score,
+            "avg_resume_fit": avg_fit,
+            "high_fit_count": high_fit_count,
             "median_salary": median_salary,
             "disclosed_salary_count": len(salaries),
             "geocoded_count": geocoded_count,

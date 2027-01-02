@@ -15,6 +15,7 @@ roles:
     - DE  # Data Engineer
     - DS  # Data Scientist
     - AE  # Analytics Engineer
+    - BA  # Business / Ops / Risk / Systems / Research Analyst
   tracks:
     - id: CS
       label: "CS / SWE"
@@ -46,7 +47,13 @@ roles:
       color: "#fbbf24"
       group: data
       group_label: "Data & Analytics"
-  # Pattern matching checks keys in YAML order (keep more specific tracks like AE above DE/DA).
+    - id: BA
+      label: "Biz / Ops"
+      short_label: "BA"
+      color: "#22d3ee"
+      group: expanded
+      group_label: "Business & Ops"
+  # Pattern matching checks keys in YAML order (keep more specific tracks like AE above DE/DA/BA).
   patterns:
     AE:
       - '\banalytics\s+engineer\b'
@@ -62,7 +69,7 @@ roles:
       - '\bml\s+data\s+engineer\b'
       - '\bbig\s+data\s+engineer\b'
       - '\bdata\s+pipeline\s+engineer\b'
-      - '\bdatabase\s+engineer\b'
+      - '\bdatabase\s+(?:engineer|developer)\b'
       - '\bstreaming\s+engineer\b'
       - '\bdata\s+systems\s+engineer\b'
     DS:
@@ -80,13 +87,14 @@ roles:
       - '\bbi\s+analyst\b'
       - '\bproduct\s+analyst\b'
       - '\bmarketing\s+analyst\b'
-      - '\boperations\s+analyst\b'
       - '\bfinancial\s+data\s+analyst\b'
       - '\breporting\s+analyst\b'
       - '\binsights\s+analyst\b'
-      - '\bsql\s+analyst\b'
+      - '\bsql\s+(?:analyst|developer)\b'
+      - '\bdatabase\s+analyst\b'
       - '\bdecision\s+analyst\b'
-      - '\bbusiness\s+analyst\b.*\bdata\b'
+      - '\bdata\s+(?:quality|governance|integrity|management)\s+analyst\b'
+      - '\bdata\s+steward\b'
     CS:
       - '\bsoftware\s+(?:engineer|developer)\b'
       - '\b(?:backend|back[\s-]?end|front[\s-]?end|frontend|full[\s-]?stack|fullstack)\s+(?:engineer|developer)\b'
@@ -96,13 +104,33 @@ roles:
       - '\bsre\b'
       - '\b(?:cybersecurity|security|infosec|application\s+security|cloud\s+security|network\s+security)\s+(?:engineer|analyst)\b'
       - '\bsoc\s+analyst\b'
-      - '\b(?:qa|quality\s+assurance|test|automation)\s+engineer\b'
+      - '\b(?:qa|quality\s+assurance|test|test\s+automation|automation)\s+(?:engineer|analyst|developer)\b'
       - '\bsdet\b'
       - '\b(?:solutions?|technical\s+support|customer|sales|implementation|forward\s+deployed)\s+engineer\b'
       - '\b(?:embedded|firmware|mobile|ios|android|web)\s+(?:engineer|developer)\b'
       - '\bapplication\s+developer\b'
       - '\bcomputer\s+scientist\b'
+      - '\bprogrammer\s+analyst\b'
       - '\bit\s+(?:specialist|analyst|engineer)\b'
+      - '\b(?:help\s*desk|service\s*desk|desktop\s+support)\b'
+    BA:
+      - '\bbusiness\s+analyst\b'
+      - '\boperations\s+analyst\b'
+      - '\bops\s+analyst\b'
+      - '\bbusiness\s+operations\s+analyst\b'
+      - '\brisk\s+analyst\b'
+      - '\bquant(?:itative)?\s+analyst\b'
+      - '\bsystems?\s+analyst\b'
+      - '\btechnical\s+analyst\b'
+      - '\bsolutions?\s+analyst\b'
+      - '\bresearch\s+analyst\b'
+      - '\b(?:junior|jr\.?|associate)\s+analyst\b'
+      - '\bfraud\s+analyst\b'
+      - '\bcredit\s+analyst\b'
+      - '\bpricing\s+analyst\b'
+      - '\bsupply\s+chain\s+analyst\b'
+      - '\bdemand\s+analyst\b'
+      - '\bcustomer\s+support\s+(?:specialist|representative|rep|associate)\b'
   exclude_title_keywords:
     - '\baccount\s+executive\b'
     - '\bsales\s+representative\b'
@@ -302,6 +330,110 @@ sources:
       - {slug: 'mercury', name: 'Mercury'}
       - {slug: 'cognition', name: 'Cognition'}
       - {slug: 'physicalintelligence', name: 'Physical Intelligence'}
+
+  smartrecruiters:
+    enabled: true
+    max_workers: 6
+    detail_workers: 4
+    timeout_seconds: 12
+    country: 'us'
+    page_size: 100
+    max_pages_per_board: 2
+    max_details_per_board: 35
+    boards:
+      # Verified live US employers across public sector, healthcare, retail, analytics, logistics, & tech
+      - {slug: 'CityOfNewYork', name: 'City of New York'}
+      - {slug: 'AbbVie', name: 'AbbVie'}
+      - {slug: 'PublicStorage', name: 'Public Storage'}
+      - {slug: 'Equinox', name: 'Equinox'}
+      - {slug: 'Eurofins', name: 'Eurofins'}
+      - {slug: 'BoschGroup', name: 'Bosch'}
+      - {slug: 'SGS', name: 'SGS'}
+      - {slug: 'AveryDennison', name: 'Avery Dennison'}
+      - {slug: 'WesternDigital', name: 'Western Digital'}
+      - {slug: 'Freshworks', name: 'Freshworks'}
+      - {slug: 'Experian', name: 'Experian'}
+      - {slug: 'NielsenIQ', name: 'NielsenIQ'}
+      - {slug: 'Wise', name: 'Wise'}
+      - {slug: 'Canva', name: 'Canva'}
+
+  workable:
+    enabled: true
+    max_workers: 3
+    timeout_seconds: 10
+    boards:
+      # Curated US mid-size employers (fails gracefully on 404/429/timeout)
+      - {slug: 'resource-innovations', name: 'Resource Innovations'}
+      - {slug: 'northramp', name: 'Northramp'}
+      - {slug: 'opendatajobs', name: 'OpenDataJobs'}
+      - {slug: 'v4c', name: 'V4C.ai'}
+      - {slug: 'prointegrate', name: 'Prointegrate'}
+
+  pinpoint:
+    enabled: true
+    max_workers: 5
+    timeout_seconds: 12
+    boards:
+      - {slug: 'intermedia', name: 'Intermedia'}
+      - {slug: 'gloryglobal', name: 'Glory Global'}
+      - {slug: 'abdynamics', name: 'AB Dynamics'}
+      - {slug: 'coforma', name: 'Coforma'}
+      - {slug: 'davies', name: 'Davies'}
+      - {slug: 'workwithus', name: 'Pinpoint'}
+
+  themuse:
+    enabled: true
+    url: 'https://www.themuse.com/api/public/jobs'
+    categories:
+      - 'Data and Analytics'
+      - 'Data Science'
+      - 'Software Engineering'
+      - 'IT'
+    levels:
+      - 'Entry Level'
+      - 'Internship'
+    max_pages: 2
+    delay_seconds: 0.35
+    timeout_seconds: 12
+
+  himalayas:
+    enabled: true
+    url: 'https://himalayas.app/jobs/api'
+    limit: 50
+    max_pages: 4
+    delay_seconds: 0.3
+    timeout_seconds: 15
+
+  jobicy:
+    enabled: true
+    url: 'https://jobicy.com/api/v2/remote-jobs'
+    geo: 'usa'
+    count: 50
+    tags:
+      - 'data'
+      - 'analytics'
+      - 'python'
+      - 'sql'
+      - 'engineer'
+      - 'qa'
+    delay_seconds: 0.35
+    timeout_seconds: 15
+
+  adzuna:
+    enabled: true
+    country: 'us'
+    queries:
+      - 'data analyst'
+      - 'business analyst'
+      - 'business intelligence analyst'
+      - 'operations analyst'
+      - 'junior software engineer'
+      - 'python sql'
+    results_per_page: 50
+    max_pages: 1
+    delay_seconds: 0.35
+    timeout_seconds: 15
+    # Reads ADZUNA_APP_ID and ADZUNA_APP_KEY from .env; skips gracefully if unset.
 
 # Storage paths (relative to repo root)
 storage:

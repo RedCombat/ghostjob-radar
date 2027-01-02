@@ -17,7 +17,16 @@ SKILL_PATTERNS: dict[str, list[str]] = {
     "Go": [r"\b[Gg]olang\b", r"\b(?:Go|go\s+language|Go\s+language)\s+(?:programming|services|apis?|engineers?|developers?|backend)\b", r"(?:,\s*|\band\s+)Go(?:\s*,|\s+or\b|\s+and\b|\s*$)"],
     "TypeScript": [r"\btypescript\b"],
     "Java": [r"\bjava\b(?!script)"],
+    "JavaScript": [r"\bjavascript\b", r"\becmascript\b"],
+    "C": [
+        r"\bC\s*/\s*C\+\+",
+        r"(?:^|[\s,;/(\[])C(?:\s*,|\s*/|\s+and\b|\s+or\b|\s*\+|\s+programming\b|\s+language\b)",
+    ],
+    "HTML/CSS": [r"\bhtml\s*/?\s*css\b", r"\bhtml5?\b", r"\bcss3?\b"],
     "Bash": [r"\bbash\b", r"\bshell\s+script(?:ing)?\b"],
+    # APIs & Frameworks
+    "FastAPI": [r"\bfastapi\b"],
+    "REST API": [r"\brest(?:ful)?\s+apis?\b", r"\brest\s+services?\b", r"\bweb\s+apis?\b"],
     # Transformation & Orchestration
     "dbt": [r"\bdbt(?:\s+core|\s+cloud)?\b"],
     "Airflow": [r"\b(?:apache\s+)?airflow\b"],
@@ -54,6 +63,7 @@ SKILL_PATTERNS: dict[str, list[str]] = {
     "Tableau": [r"\btableau\b"],
     "Looker": [r"\blooker(?:\s+studio)?\b"],
     "Excel": [r"\b(?:microsoft\s+)?excel\b"],
+    "Data Visualization": [r"\bdata\s+visuali[sz]ation\b", r"\bdata\s+viz\b", r"\bdashboards?\s+and\s+visuali[sz]ations?\b"],
     "Sigma": [r"\bsigma\s+computing\b"],
     "Superset": [r"\b(?:apache\s+)?superset\b"],
     "Metabase": [r"\bmetabase\b"],
@@ -61,21 +71,27 @@ SKILL_PATTERNS: dict[str, list[str]] = {
     "pandas": [r"\bpandas\b"],
     "Polars": [r"\bpolars\b"],
     "NumPy": [r"\bnumpy\b"],
+    "Matplotlib": [r"\bmatplotlib\b"],
+    "Seaborn": [r"\bseaborn\b"],
+    "Jupyter": [r"\bjupyter(?:\s+notebooks?|\s+lab)?\b"],
     "scikit-learn": [r"\bscikit[\s-]learn\b", r"\bsklearn\b"],
     "PyTorch": [r"\bpytorch\b"],
     "TensorFlow": [r"\btensorflow\b"],
+    "Keras": [r"\bkeras\b"],
     "XGBoost": [r"\bxgboost\b"],
     "LightGBM": [r"\blightgbm\b"],
     "MLflow": [r"\bmlflow\b"],
     "LLMs": [r"\bllms?\b", r"\blarge\s+language\s+models?\b", r"\bgenerative\s+ai\b", r"\bgen\s*ai\b"],
     "NLP": [r"\bnlp\b", r"\bnatural\s+language\s+processing\b"],
+    "TF-IDF": [r"\btf[\s-]?idf\b"],
+    "K-Means": [r"\bk[\s-]?means\b"],
     "Statistics": [r"\bstatistics\b", r"\bstatistical\s+model(?:ing|ling)\b", r"\bhypothesis\s+testing\b", r"\bregression\b"],
     "A/B Testing": [r"\ba\s*/\s*b\s+test(?:ing|s)?\b", r"\bexperimentation\b"],
     "Time Series": [r"\btime[\s-]series\b", r"\bforecasting\b"],
 }
 
 # Skills requiring case-sensitive matching to avoid false positives on plain English words.
-_CASE_SENSITIVE_SKILLS = {"R", "Go"}
+_CASE_SENSITIVE_SKILLS = {"R", "Go", "C"}
 
 _COMPILED_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     skill: [

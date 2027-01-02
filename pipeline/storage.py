@@ -55,7 +55,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     internship_eligibility VARCHAR,
     eligibility_reason VARCHAR,
     risk_reasons_json VARCHAR NOT NULL DEFAULT '[]',
-    skills_json VARCHAR NOT NULL DEFAULT '[]'
+    skills_json VARCHAR NOT NULL DEFAULT '[]',
+    resume_fit_score INTEGER NOT NULL DEFAULT 0,
+    matched_skills_json VARCHAR NOT NULL DEFAULT '[]',
+    matched_core_skills_json VARCHAR NOT NULL DEFAULT '[]',
+    matched_secondary_skills_json VARCHAR NOT NULL DEFAULT '[]',
+    fit_reason VARCHAR NOT NULL DEFAULT '',
+    is_support_noise BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE IF NOT EXISTS job_sightings (
@@ -147,6 +153,24 @@ class JobStore:
         self.conn.execute(
             "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS eligibility_reason VARCHAR"
         )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS resume_fit_score INTEGER DEFAULT 0"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS matched_skills_json VARCHAR DEFAULT '[]'"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS matched_core_skills_json VARCHAR DEFAULT '[]'"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS matched_secondary_skills_json VARCHAR DEFAULT '[]'"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fit_reason VARCHAR DEFAULT ''"
+        )
+        self.conn.execute(
+            "ALTER TABLE jobs ADD COLUMN IF NOT EXISTS is_support_noise BOOLEAN DEFAULT FALSE"
+        )
 
     def close(self) -> None:
         self.conn.close()
@@ -176,28 +200,74 @@ class JobStore:
         ]
         return {row[0]: dict(zip(cols, row)) for row in rows}
 
+    @staticmethod
+    def _source_priority(source: str) -> int:
+        """Higher priority wins when deduplicating identical cross-source reposts (direct ATS > aggregators)."""
+        direct = {
+            "greenhouse": 3,
+            "ashby": 3,
+            "lever": 3,
+            "smartrecruiters": 3,
+            "workable": 3,
+            "pinpoint": 3,
+            "usajobs": 3,
+        }
+        return direct.get(source.strip().lower(), 1)
+
+    @staticmethod
+    def _norm_title_key(title: str) -> str:
+        import re
+        t = re.sub(r"[^a-z0-9\s]", " ", (title or "").strip().lower())
+        return re.sub(r"\s+", " ", t).strip()
+
     def deduplicate_batch(
         self,
         records: list[tuple[RawJobRecord, str]],
     ) -> tuple[list[tuple[RawJobRecord, str, str]], int]:
-        """Deduplicate records within the current run by job_uid.
+        """Deduplicate records within the current run by job_uid AND cross-source (company, norm_title, desc_hash).
 
-        Returns (unique_items[(record, role_family, job_uid)], duplicates_merged).
+        Same-source distinct job_ids with identical descriptions are preserved so repost detection flags them.
+        Cross-source duplicates merge in favor of richer data and direct ATS sources over aggregators.
         """
         seen: dict[str, tuple[RawJobRecord, str, str]] = {}
+        cross_key_to_uid: dict[tuple[str, str, str], str] = {}
         duplicates = 0
+
+        def _richness(rec: RawJobRecord) -> tuple[int, int]:
+            return (
+                len(rec.description) + (150 if rec.salary_min else 0) + (50 if rec.posted_at else 0),
+                self._source_priority(rec.source),
+            )
+
         for rec, role_family in records:
             uid = make_job_uid(rec.source, rec.source_job_id, rec.url)
             if uid in seen:
                 duplicates += 1
-                # Prefer the record with richer description or salary info
                 prev_rec, _, _ = seen[uid]
-                prev_richness = len(prev_rec.description) + (100 if prev_rec.salary_min else 0)
-                curr_richness = len(rec.description) + (100 if rec.salary_min else 0)
-                if curr_richness > prev_richness:
+                if _richness(rec) > _richness(prev_rec):
                     seen[uid] = (rec, role_family, uid)
-            else:
-                seen[uid] = (rec, role_family, uid)
+                continue
+
+            desc_hash = compute_sha256(rec.description)
+            co_norm = rec.company.strip().lower()
+            title_norm = self._norm_title_key(rec.title)
+            cross_key = (co_norm, title_norm, desc_hash) if rec.description.strip() else None
+
+            if cross_key and cross_key in cross_key_to_uid:
+                existing_uid = cross_key_to_uid[cross_key]
+                prev_rec, prev_role, _ = seen[existing_uid]
+                # Only merge cross-source reposts; keep same-source duplicates for repost tracking.
+                if prev_rec.source.strip().lower() != rec.source.strip().lower():
+                    duplicates += 1
+                    if _richness(rec) > _richness(prev_rec):
+                        del seen[existing_uid]
+                        seen[uid] = (rec, role_family, uid)
+                        cross_key_to_uid[cross_key] = uid
+                    continue
+
+            seen[uid] = (rec, role_family, uid)
+            if cross_key and cross_key not in cross_key_to_uid:
+                cross_key_to_uid[cross_key] = uid
         return list(seen.values()), duplicates
 
     def upsert_jobs(
@@ -370,11 +440,14 @@ class JobStore:
             item = dict(zip(cols, row))
             item["risk_reasons"] = json.loads(item.pop("risk_reasons_json", "[]") or "[]")
             item["skills"] = json.loads(item.pop("skills_json", "[]") or "[]")
+            item["matched_skills"] = json.loads(item.pop("matched_skills_json", "[]") or "[]")
+            item["matched_core_skills"] = json.loads(item.pop("matched_core_skills_json", "[]") or "[]")
+            item["matched_secondary_skills"] = json.loads(item.pop("matched_secondary_skills_json", "[]") or "[]")
             results.append(item)
         return results
 
     def update_enrichments(self, jobs: list[dict[str, Any]]) -> None:
-        """Persist computed ghost scores, tiers, experience levels, reasons, and extracted skills."""
+        """Persist computed ghost scores, tiers, experience levels, reasons, extracted skills, and resume fit."""
         for job in jobs:
             self.conn.execute(
                 """
@@ -394,7 +467,13 @@ class JobStore:
                     risk_reasons_json = ?,
                     near_dup_similarity = ?,
                     near_dup_of = ?,
-                    skills_json = ?
+                    skills_json = ?,
+                    resume_fit_score = ?,
+                    matched_skills_json = ?,
+                    matched_core_skills_json = ?,
+                    matched_secondary_skills_json = ?,
+                    fit_reason = ?,
+                    is_support_noise = ?
                 WHERE job_uid = ?
                 """,
                 [
@@ -414,6 +493,12 @@ class JobStore:
                     float(job.get("near_dup_similarity", 0.0)),
                     job.get("near_dup_of"),
                     json.dumps(job.get("skills", [])),
+                    int(job.get("resume_fit_score", 0)),
+                    json.dumps(job.get("matched_skills", [])),
+                    json.dumps(job.get("matched_core_skills", [])),
+                    json.dumps(job.get("matched_secondary_skills", [])),
+                    str(job.get("fit_reason") or ""),
+                    bool(job.get("is_support_noise", False)),
                     job["job_uid"],
                 ],
             )

@@ -6,21 +6,35 @@ from typing import Any
 
 import requests
 
+from pipeline.connectors.adzuna import AdzunaConnector
 from pipeline.connectors.arbeitnow import ArbeitnowConnector
 from pipeline.connectors.ashby import AshbyConnector
 from pipeline.connectors.base import BaseConnector
 from pipeline.connectors.greenhouse import GreenhouseConnector
+from pipeline.connectors.himalayas import HimalayasConnector
+from pipeline.connectors.jobicy import JobicyConnector
 from pipeline.connectors.lever import LeverConnector
+from pipeline.connectors.pinpoint import PinpointConnector
 from pipeline.connectors.remotive import RemotiveConnector
+from pipeline.connectors.smartrecruiters import SmartRecruitersConnector
+from pipeline.connectors.themuse import TheMuseConnector
 from pipeline.connectors.usajobs import USAJobsConnector
+from pipeline.connectors.workable import WorkableConnector
 
 CONNECTOR_CLASSES: dict[str, type[BaseConnector]] = {
     "remotive": RemotiveConnector,
     "arbeitnow": ArbeitnowConnector,
     "usajobs": USAJobsConnector,
+    "adzuna": AdzunaConnector,
+    "themuse": TheMuseConnector,
+    "himalayas": HimalayasConnector,
+    "jobicy": JobicyConnector,
     "greenhouse": GreenhouseConnector,
     "lever": LeverConnector,
     "ashby": AshbyConnector,
+    "smartrecruiters": SmartRecruitersConnector,
+    "workable": WorkableConnector,
+    "pinpoint": PinpointConnector,
 }
 
 
@@ -46,8 +60,15 @@ __all__ = [
     "RemotiveConnector",
     "ArbeitnowConnector",
     "USAJobsConnector",
+    "AdzunaConnector",
+    "TheMuseConnector",
+    "HimalayasConnector",
+    "JobicyConnector",
     "GreenhouseConnector",
     "LeverConnector",
     "AshbyConnector",
+    "SmartRecruitersConnector",
+    "WorkableConnector",
+    "PinpointConnector",
     "build_connectors",
 ]
